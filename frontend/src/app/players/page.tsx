@@ -982,7 +982,7 @@ export default function PlayersPage() {
   )
 
   const handleDownloadTierSortedRoster = useCallback(() => {
-    if (!isSuperAdmin) {
+    if (!isAdmin) {
       setPlayerActionError(t('common.adminOnlyAction'))
       return
     }
@@ -1021,10 +1021,10 @@ export default function PlayersPage() {
 
     setPlayerActionError(null)
     setPlayerActionSuccess(t('players.download.success', { count: downloadableRows.length }))
-  }, [downloadableRows, isSuperAdmin])
+  }, [downloadableRows, isAdmin])
 
   const handleDownloadMonthlyTierBoard = useCallback(async () => {
-    if (!isSuperAdmin) {
+    if (!isAdmin) {
       setPlayerActionError(t('common.adminOnlyAction'))
       return
     }
@@ -1065,7 +1065,7 @@ export default function PlayersPage() {
     } finally {
       setTierBoardDownloading(false)
     }
-  }, [isSuperAdmin])
+  }, [isAdmin])
 
   return (
     <section className="space-y-6">
@@ -1410,7 +1410,7 @@ export default function PlayersPage() {
             </label>
           </div>
         )}
-        {isSuperAdmin && rosterView !== 'inactive' && (
+        {isAdmin && rosterView !== 'inactive' && (
           <div className="mt-3 flex flex-wrap justify-end gap-2">
             <button
               type="button"
