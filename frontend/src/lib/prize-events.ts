@@ -4,7 +4,9 @@ import type {
   PrizeEventEntry,
   PrizeEventEntryRow,
   PrizeEventMetric,
+  PrizeWinner,
   PrizeWinnerPick,
+  PrizeWinnerUpdate,
 } from '@/types/api'
 
 /** What the form asks for, as typed: the same form starts an event and edits one. */
@@ -131,6 +133,39 @@ export function parsePrizeAmount(value: string): number | null {
   }
   const amount = Number(trimmed)
   return Number.isSafeInteger(amount) ? amount : null
+}
+
+/** A confirmed winner's prize and amount as typed in the correction form. */
+export type PrizeResultDraft = {
+  prize: string
+  amount: string
+}
+
+/** The correction form starts from what each winner has; no amount reads as blank. */
+export function initialResultDrafts(winners: PrizeWinner[]): Record<number, PrizeResultDraft> {
+  const drafts: Record<number, PrizeResultDraft> = {}
+  winners.forEach((winner) => {
+    drafts[winner.place] = { prize: winner.prize ?? '', amount: winner.amount > 0 ? String(winner.amount) : '' }
+  })
+  return drafts
+}
+
+/** Every winner by place, with whole-won amounts; null when an amount is not one. */
+export function buildResultWinners(
+  winners: PrizeWinner[],
+  drafts: Record<number, PrizeResultDraft>,
+): PrizeWinnerUpdate[] | null {
+  const result: PrizeWinnerUpdate[] = []
+  for (const winner of winners) {
+    const draft = drafts[winner.place] ?? { prize: winner.prize ?? '', amount: String(winner.amount) }
+    const amount = parsePrizeAmount(draft.amount)
+    if (amount === null) {
+      return null
+    }
+    const prize = draft.prize.trim()
+    result.push({ place: winner.place, prize: prize.length > 0 ? prize : null, amount })
+  }
+  return result
 }
 
 /** Ticked candidates in candidate order, which sets their places. */

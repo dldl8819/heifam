@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { apiClient } from '@/lib/api'
 import { PrizeEventForm } from '@/components/prize-event-form'
+import { PrizeResultForm } from '@/components/prize-result-form'
 import { LoadingIndicator } from '@/components/ui/loading-indicator'
 import { t } from '@/lib/i18n'
 import {
@@ -15,14 +16,14 @@ import {
   type PrizeDraft,
   type PrizeEventFormValues,
 } from '@/lib/prize-events'
-import type { PrizeEvent, PrizeEventCreateRequest } from '@/types/api'
+import type { PrizeEvent, PrizeEventCreateRequest, PrizeEventResultUpdateRequest } from '@/types/api'
 
 type PrizeEventsPanelProps = {
   groupId: number
   // Admins start an event, as they post a notice.
   canCreate: boolean
-  // Super admins edit an event before its winners are picked, pick them and confirm or cancel:
-  // confirming writes the donation ledger.
+  // Super admins edit an event, pick its winners and confirm or cancel it (confirming writes the
+  // donation ledger), and correct a confirmed one's prizes and amounts.
   canManage: boolean
 }
 
@@ -47,6 +48,15 @@ function formatScore(event: PrizeEvent, value: number): string {
   return t(metric === 'GAMES' ? 'prizeEvents.games' : 'prizeEvents.points', { value: shown })
 }
 
+// The title of the score column: the points, matches played, or the unit an event's numbers count.
+function scoreHeader(event: PrizeEvent): string {
+  const metric = prizeEventMetric(event)
+  if (metric === 'MANUAL') {
+    return event.unitLabel ?? ''
+  }
+  return t(metric === 'GAMES' ? 'prizeEvents.table.games' : 'prizeEvents.table.points')
+}
+
 function metricLabel(event: PrizeEvent): string {
   const metric = prizeEventMetric(event)
   return metric === 'MANUAL'
@@ -66,6 +76,8 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
   const [busy, setBusy] = useState<boolean>(false)
   // The event a super admin is editing, with what its form starts from.
   const [editing, setEditing] = useState<{ eventId: number; values: PrizeEventFormValues } | null>(null)
+  // The confirmed event whose prizes and amounts a super admin is correcting.
+  const [correctingId, setCorrectingId] = useState<number | null>(null)
   const [drafts, setDrafts] = useState<Record<number, Record<string, PrizeDraft>>>({})
   const [paidOn, setPaidOn] = useState<Record<number, string>>({})
 
@@ -113,6 +125,12 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
   const startEdit = async (event: PrizeEvent) => {
     setMessage(null)
     setError(null)
+    setEditing(null)
+    setCorrectingId(null)
+    if (event.status === 'CONFIRMED') {
+      setCorrectingId(event.eventId)
+      return
+    }
     if (prizeEventMetric(event) !== 'MANUAL') {
       setEditing({ eventId: event.eventId, values: prizeEventFormValues(event, []) })
       return
@@ -145,6 +163,23 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
       return true
     } catch (updateError) {
       setError(describeError(updateError, t('prizeEvents.saveError')))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCorrect = async (eventId: number, payload: PrizeEventResultUpdateRequest): Promise<boolean> => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await apiClient.updatePrizeEventResult(groupId, eventId, payload)
+      setCorrectingId(null)
+      setMessage(t('prizeEvents.updated', { title: payload.title }))
+      await load()
+      return true
+    } catch (correctError) {
+      setError(describeError(correctError, t('prizeEvents.saveError')))
       return false
     } finally {
       setBusy(false)
@@ -247,7 +282,6 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
 
       <ul className="space-y-3">
         {events.map((event) => {
-          const eventMetric = prizeEventMetric(event)
           return (
           <li key={event.eventId} className="space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-700">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -266,7 +300,10 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                   {t(`prizeEvents.status.${event.status}`)}
                 </span>
-                {canManage && event.status === 'OPEN' && editing?.eventId !== event.eventId && (
+                {canManage &&
+                  (event.status === 'OPEN' || event.status === 'CONFIRMED') &&
+                  editing?.eventId !== event.eventId &&
+                  correctingId !== event.eventId && (
                   <button type="button" disabled={busy} onClick={() => void startEdit(event)} className={SECONDARY_BUTTON_CLASS}>
                     {t('prizeEvents.edit')}
                   </button>
@@ -303,11 +340,7 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
                         {canManage && <th className="py-1 pr-2">{t('prizeEvents.table.pick')}</th>}
                         <th className="py-1 pr-2">{t('prizeEvents.table.rank')}</th>
                         <th className="py-1 pr-2">{t('prizeEvents.table.nickname')}</th>
-                        <th className="py-1 pr-2">
-                          {eventMetric === 'MANUAL'
-                            ? event.unitLabel
-                            : t(eventMetric === 'GAMES' ? 'prizeEvents.table.games' : 'prizeEvents.table.points')}
-                        </th>
+                        <th className="py-1 pr-2">{scoreHeader(event)}</th>
                         {canManage && <th className="py-1 pr-2">{t('prizeEvents.table.prize')}</th>}
                         {canManage && <th className="py-1 pr-2">{t('prizeEvents.table.amount')}</th>}
                       </tr>
@@ -383,7 +416,18 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
               </div>
             )}
 
-            {event.status === 'CONFIRMED' && (
+            {canManage && event.status === 'CONFIRMED' && correctingId === event.eventId && (
+              <PrizeResultForm
+                event={event}
+                busy={busy}
+                formatScore={(value) => formatScore(event, value)}
+                onSubmit={(payload) => handleCorrect(event.eventId, payload)}
+                onError={setError}
+                onClose={() => setCorrectingId(null)}
+              />
+            )}
+
+            {event.status === 'CONFIRMED' && correctingId !== event.eventId && (
               <ol className="space-y-1 text-sm">
                 {event.winners.map((winner) => (
                   <li key={winner.place} className="flex flex-wrap items-baseline gap-2">

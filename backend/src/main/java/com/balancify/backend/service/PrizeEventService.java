@@ -2,6 +2,7 @@ package com.balancify.backend.service;
 
 import com.balancify.backend.api.group.dto.LedgerExpenseEntryCreateRequest;
 import com.balancify.backend.api.group.dto.LedgerExpenseEntryResponse;
+import com.balancify.backend.api.group.dto.LedgerExpenseEntryUpdateRequest;
 import com.balancify.backend.api.points.dto.PrizeCandidateResponse;
 import com.balancify.backend.api.points.dto.PrizeEventConfirmRequest;
 import com.balancify.backend.api.points.dto.PrizeEventCreateRequest;
@@ -10,8 +11,11 @@ import com.balancify.backend.api.points.dto.PrizeEventEntryRequest;
 import com.balancify.backend.api.points.dto.PrizeEventEntryResponse;
 import com.balancify.backend.api.points.dto.PrizeEventListResponse;
 import com.balancify.backend.api.points.dto.PrizeEventResponse;
+import com.balancify.backend.api.points.dto.PrizeEventResultUpdateRequest;
 import com.balancify.backend.api.points.dto.PrizeWinnerRequest;
 import com.balancify.backend.api.points.dto.PrizeWinnerResponse;
+import com.balancify.backend.api.points.dto.PrizeWinnerUpdateRequest;
+import com.balancify.backend.domain.LedgerExpenseEntry;
 import com.balancify.backend.domain.Player;
 import com.balancify.backend.domain.PrizeEvent;
 import com.balancify.backend.domain.PrizeEventEntry;
@@ -38,6 +42,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -170,8 +176,9 @@ public class PrizeEventService {
     /**
      * A super admin changes an event before its winners are picked, with the same form it was started
      * with: name, period, winner count, what ranks it and, for a MANUAL event, the numbers entered,
-     * which replace the old ones. A confirmed event has paid its prizes into the ledger under its name,
-     * and a cancelled one is only kept to be deleted, so neither changes.
+     * which replace the old ones. A confirmed event keeps the period and ranking its winners came from
+     * (its name, prizes and amounts are corrected with updateResult), and a cancelled one is only kept
+     * to be deleted.
      */
     @Transactional
     public PrizeEventResponse update(
@@ -184,7 +191,7 @@ public class PrizeEventService {
         PrizeEvent event = prizeEventRepository.findForUpdate(eventId, groupId)
             .orElseThrow(() -> new NoSuchElementException("Prize event not found: " + eventId));
         if (event.getStatus() != PrizeEventStatus.OPEN) {
-            throw new MatchConflictException("확정하거나 취소한 이벤트는 수정할 수 없습니다.");
+            throw new MatchConflictException("확정하거나 취소한 이벤트는 기간이나 순위 기준을 바꿀 수 없습니다.");
         }
         EventSettings settings = settings(groupId, request);
 
@@ -206,6 +213,122 @@ public class PrizeEventService {
             "before: " + before + " / after: " + settings.title() + ", " + settings.describe()
         );
         return toResponse(event, List.of());
+    }
+
+    /**
+     * A super admin corrects a confirmed event: its name and each winner's prize and amount. Who won,
+     * in which place, stays. The ledger follows each change: a prize given an amount for the first
+     * time is booked on paidOn, a booked one is changed in place and keeps its date, one set to 0 is
+     * taken out, and a new name or prize goes into the memo. A winner that did not change is left alone.
+     */
+    @Transactional
+    public PrizeEventResponse updateResult(
+        Long groupId,
+        Long eventId,
+        PrizeEventResultUpdateRequest request,
+        String actorEmail,
+        String actorNickname
+    ) {
+        PrizeEvent event = prizeEventRepository.findForUpdate(eventId, groupId)
+            .orElseThrow(() -> new NoSuchElementException("Prize event not found: " + eventId));
+        if (event.getStatus() != PrizeEventStatus.CONFIRMED) {
+            throw new MatchConflictException("당첨자를 확정한 이벤트만 상품과 금액을 고칠 수 있습니다.");
+        }
+        if (request == null) {
+            throw new IllegalArgumentException("Request body is required");
+        }
+        String title = requireTitle(request.title());
+        List<PrizeEventWinner> winners = prizeEventWinnerRepository.findByEventIdInOrderByEventIdAscPlaceAsc(List.of(event.getId()));
+        Map<Integer, PrizeWinnerUpdateRequest> changes = new HashMap<>();
+        Set<Integer> places = new HashSet<>();
+        winners.forEach(winner -> places.add(winner.getPlace()));
+        List<PrizeWinnerUpdateRequest> requested = request.winners() == null ? List.of() : request.winners();
+        for (PrizeWinnerUpdateRequest change : requested) {
+            if (change == null || change.place() == null || !places.contains(change.place())
+                || changes.put(change.place(), change) != null) {
+                throw new IllegalArgumentException("당첨자마다 한 번씩, 이 이벤트의 순위로 고쳐 주세요.");
+            }
+            long amount = change.amount() == null ? 0 : change.amount();
+            if (amount < 0 || amount > MAX_PRIZE_AMOUNT) {
+                throw new IllegalArgumentException("상품 금액은 0~" + MAX_PRIZE_AMOUNT + "원으로 입력해 주세요.");
+            }
+        }
+        if (changes.size() != winners.size()) {
+            throw new IllegalArgumentException("당첨자마다 한 번씩, 이 이벤트의 순위로 고쳐 주세요.");
+        }
+        LocalDate paidOn = request.paidOn() == null ? LocalDate.now(clock.withZone(KST)) : request.paidOn();
+
+        String previousTitle = event.getTitle();
+        boolean renamed = !title.equals(previousTitle);
+        event.setTitle(title);
+        long totalBefore = 0;
+        long totalAfter = 0;
+        int booked = 0;
+        int changed = 0;
+        int removed = 0;
+        for (PrizeEventWinner winner : winners) {
+            PrizeWinnerUpdateRequest change = changes.get(winner.getPlace());
+            String prize = normalizePrize(change.prize());
+            long amount = change.amount() == null ? 0 : change.amount();
+            boolean same = !renamed && amount == winner.getAmount() && Objects.equals(prize, winner.getPrize());
+            totalBefore += winner.getAmount();
+            totalAfter += amount;
+            winner.setPrize(prize);
+            winner.setAmount(amount);
+            Optional<LedgerExpenseEntry> expense = winner.getLedgerExpenseId() == null
+                ? Optional.empty()
+                : ledgerExpenseAdminService.findEntry(groupId, winner.getLedgerExpenseId());
+            String memo = ledgerMemo(title, winner.getPlace(), prize);
+            if (amount == 0) {
+                if (expense.isPresent()) {
+                    ledgerExpenseAdminService.deleteEntry(groupId, expense.get().getId(), actorEmail, actorNickname);
+                    removed++;
+                }
+                winner.setLedgerExpenseId(null);
+            } else if (expense.isPresent()) {
+                if (!same) {
+                    LedgerExpenseEntry entry = expense.get();
+                    ledgerExpenseAdminService.updateEntry(
+                        groupId,
+                        entry.getId(),
+                        new LedgerExpenseEntryUpdateRequest(
+                            entry.getEntryDate(),
+                            entry.getExpenseType(),
+                            entry.getCategory(),
+                            winner.getNickname(),
+                            amount,
+                            memo
+                        ),
+                        actorEmail,
+                        actorNickname
+                    );
+                    changed++;
+                }
+            } else {
+                LedgerExpenseEntryResponse created = ledgerExpenseAdminService.createEntry(
+                    groupId,
+                    new LedgerExpenseEntryCreateRequest(paidOn, LEDGER_EXPENSE_TYPE, LEDGER_CATEGORY, winner.getNickname(), amount, memo),
+                    actorEmail,
+                    actorNickname
+                );
+                winner.setLedgerExpenseId(created.id());
+                booked++;
+            }
+            prizeEventWinnerRepository.save(winner);
+        }
+        prizeEventRepository.save(event);
+        operationAuditLogService.recordPrizeEvent(
+            OperationAuditLogService.ACTION_PRIZE_EVENT_UPDATED,
+            actorEmail,
+            actorNickname,
+            event.getId(),
+            groupId,
+            title,
+            "result: " + (renamed ? "title " + previousTitle + " -> " + title + ", " : "")
+                + "total " + totalBefore + " -> " + totalAfter
+                + " (booked " + booked + ", changed " + changed + ", removed " + removed + ")"
+        );
+        return toResponse(event, winners);
     }
 
     /**
@@ -237,10 +360,7 @@ public class PrizeEventService {
         if (request == null) {
             throw new IllegalArgumentException("Request body is required");
         }
-        String title = request.title() == null ? "" : request.title().trim();
-        if (title.isEmpty() || title.length() > MAX_TITLE_LENGTH) {
-            throw new IllegalArgumentException("이벤트 이름은 1~" + MAX_TITLE_LENGTH + "자로 입력해 주세요.");
-        }
+        String title = requireTitle(request.title());
         LocalDate start = request.periodStart();
         LocalDate end = request.periodEnd();
         if (start == null || end == null || end.isBefore(start) || ChronoUnit.DAYS.between(start, end) > MAX_PERIOD_DAYS) {
@@ -261,6 +381,28 @@ public class PrizeEventService {
             manualScores = manualScores(groupId, request.entries());
         }
         return new EventSettings(title, start, end, winnerCount, metric, unitLabel, manualScores);
+    }
+
+    private static String requireTitle(String value) {
+        String title = value == null ? "" : value.trim();
+        if (title.isEmpty() || title.length() > MAX_TITLE_LENGTH) {
+            throw new IllegalArgumentException("이벤트 이름은 1~" + MAX_TITLE_LENGTH + "자로 입력해 주세요.");
+        }
+        return title;
+    }
+
+    // Blank is no prize; a long one is cut to fit.
+    private static String normalizePrize(String value) {
+        String prize = value == null ? null : value.trim();
+        if (prize == null || prize.isEmpty()) {
+            return null;
+        }
+        return prize.length() > MAX_PRIZE_LENGTH ? prize.substring(0, MAX_PRIZE_LENGTH) : prize;
+    }
+
+    // The ledger names the event and the place, never the winner (the target column does).
+    private static String ledgerMemo(String title, int place, String prize) {
+        return title + " " + place + "위" + (prize == null ? "" : " · " + prize);
     }
 
     private void saveEntries(Long eventId, Map<Long, Long> manualScores) {
@@ -346,13 +488,7 @@ public class PrizeEventService {
             if (amount < 0 || amount > MAX_PRIZE_AMOUNT) {
                 throw new IllegalArgumentException("상품 금액은 0~" + MAX_PRIZE_AMOUNT + "원으로 입력해 주세요.");
             }
-            String prize = winnerRequest.prize() == null ? null : winnerRequest.prize().trim();
-            if (prize != null && prize.isEmpty()) {
-                prize = null;
-            }
-            if (prize != null && prize.length() > MAX_PRIZE_LENGTH) {
-                prize = prize.substring(0, MAX_PRIZE_LENGTH);
-            }
+            String prize = normalizePrize(winnerRequest.prize());
 
             PrizeEventWinner winner = new PrizeEventWinner();
             winner.setEventId(event.getId());
@@ -373,7 +509,7 @@ public class PrizeEventService {
                         // Named as on the event, and cleared with it when the winner withdraws.
                         candidate.nickname(),
                         amount,
-                        event.getTitle() + " " + (index + 1) + "위" + (prize == null ? "" : " · " + prize)
+                        ledgerMemo(event.getTitle(), index + 1, prize)
                     ),
                     actorEmail,
                     actorNickname

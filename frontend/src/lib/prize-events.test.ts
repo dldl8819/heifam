@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildPrizeWinners,
+  buildResultWinners,
   EMPTY_PRIZE_EVENT_FORM,
   initialPrizeDrafts,
+  initialResultDrafts,
   parseManualEntries,
   parsePrizeAmount,
   prizeEventFormValues,
   prizeEventMetric,
 } from '@/lib/prize-events'
-import type { PrizeCandidate, PrizeEvent } from '@/types/api'
+import type { PrizeCandidate, PrizeEvent, PrizeWinner } from '@/types/api'
 
 const candidates: PrizeCandidate[] = [
   { rank: 1, pointAccountId: 11, nickname: 'YOUR_USERNAME_1', points: 9 },
@@ -109,6 +111,37 @@ describe('prize event helpers', () => {
     })
     // An event from before the choice is ranked by points.
     expect(prizeEventFormValues({ ...event, metric: undefined }, []).metric).toBe('POINTS')
+  })
+
+  it('starts a confirmed event’s correction from its winners’ prizes and amounts', () => {
+    const winners: PrizeWinner[] = [
+      { place: 1, nickname: '노바', points: 90, prize: '커피', amount: 15000, ledgerLinked: true },
+      { place: 2, nickname: null, points: 70, prize: null, amount: 0, ledgerLinked: false },
+    ]
+
+    expect(initialResultDrafts(winners)).toEqual({
+      1: { prize: '커피', amount: '15000' },
+      // No amount reads as blank, as on the confirm form.
+      2: { prize: '', amount: '' },
+    })
+  })
+
+  it('sends every winner by place with whole-won amounts', () => {
+    const winners: PrizeWinner[] = [
+      { place: 1, nickname: '노바', points: 90, prize: '커피', amount: 0, ledgerLinked: false },
+      { place: 2, nickname: '민트', points: 70, prize: null, amount: 5000, ledgerLinked: true },
+    ]
+
+    expect(
+      buildResultWinners(winners, {
+        1: { prize: ' 커피 쿠폰 ', amount: '15,000' },
+        2: { prize: '', amount: '' },
+      })
+    ).toEqual([
+      { place: 1, prize: '커피 쿠폰', amount: 15000 },
+      { place: 2, prize: null, amount: 0 },
+    ])
+    expect(buildResultWinners(winners, { 1: { prize: '', amount: '1.5' }, 2: { prize: '', amount: '' } })).toBeNull()
   })
 
   it('puts a manual event’s numbers back as the lines they were pasted from', () => {

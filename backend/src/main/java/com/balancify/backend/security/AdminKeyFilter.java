@@ -198,6 +198,11 @@ public class AdminKeyFilter extends OncePerRequestFilter {
             AuthType.SUPER_ADMIN_EMAIL
         ),
         new ProtectedRoute(
+            "PUT",
+            PathPatternParser.defaultInstance.parse("/api/groups/{groupId}/prize-events/{eventId}/result"),
+            AuthType.SUPER_ADMIN_EMAIL
+        ),
+        new ProtectedRoute(
             "GET",
             PathPatternParser.defaultInstance.parse("/api/groups/{groupId}/prize-events/{eventId}/entries"),
             AuthType.SUPER_ADMIN_EMAIL

@@ -17,6 +17,10 @@ import com.balancify.backend.api.points.dto.PrizeCandidateResponse;
 import com.balancify.backend.api.points.dto.PrizeEventConfirmRequest;
 import com.balancify.backend.api.points.dto.PrizeEventCreateRequest;
 import com.balancify.backend.api.points.dto.PrizeEventEntryResponse;
+import com.balancify.backend.api.points.dto.PrizeEventResultUpdateRequest;
+import com.balancify.backend.api.points.dto.PrizeWinnerUpdateRequest;
+import com.balancify.backend.api.group.dto.LedgerExpenseEntryUpdateRequest;
+import com.balancify.backend.domain.LedgerExpenseEntry;
 import com.balancify.backend.api.points.dto.PrizeEventResponse;
 import com.balancify.backend.api.points.dto.PrizeWinnerRequest;
 import com.balancify.backend.api.points.dto.PrizeWinnerResponse;
@@ -474,6 +478,175 @@ class PrizeEventServiceTest {
             .containsExactly(tuple(22L, "노바", 427L), tuple(23L, "민트", 359L));
         // Another group's event is not found from this one.
         assertThatThrownBy(() -> service.entries(2L, 5L)).isInstanceOf(java.util.NoSuchElementException.class);
+    }
+
+    @Test
+    void correctsAConfirmedEventBookingAPrizeThatWasLeftWithoutAnAmount() {
+        PrizeEvent event = confirmedEvent();
+        PrizeEventWinner first = winner(1, "A", null, 0, null);
+        PrizeEventWinner second = winner(2, "C", "응원", 0, null);
+        when(prizeEventWinnerRepository.findByEventIdInOrderByEventIdAscPlaceAsc(List.of(5L))).thenReturn(List.of(first, second));
+        when(ledgerExpenseAdminService.createEntry(eq(1L), any(), eq(SUPER), any()))
+            .thenReturn(new LedgerExpenseEntryResponse(77L, null, null, null, null, 15000, null, null, null));
+
+        PrizeEventResponse response = service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest(
+            "10월 이벤트", LocalDate.of(2026, 12, 1),
+            List.of(new PrizeWinnerUpdateRequest(1, " 커피 쿠폰 ", 15000L), new PrizeWinnerUpdateRequest(2, "응원", 0L))
+        ), SUPER, "YOUR_USERNAME");
+
+        ArgumentCaptor<LedgerExpenseEntryCreateRequest> expense = ArgumentCaptor.forClass(LedgerExpenseEntryCreateRequest.class);
+        verify(ledgerExpenseAdminService, times(1)).createEntry(eq(1L), expense.capture(), eq(SUPER), eq("YOUR_USERNAME"));
+        assertThat(expense.getValue().entryDate()).isEqualTo(LocalDate.of(2026, 12, 1));
+        assertThat(expense.getValue().category()).isEqualTo(PrizeEventService.LEDGER_CATEGORY);
+        assertThat(expense.getValue().target()).isEqualTo("A");
+        assertThat(expense.getValue().amount()).isEqualTo(15000L);
+        assertThat(expense.getValue().memo()).isEqualTo("10월 이벤트 1위 · 커피 쿠폰");
+        // The second place had nothing to book before and has nothing now.
+        verify(ledgerExpenseAdminService, never()).updateEntry(any(), any(), any(), any(), any());
+        verify(ledgerExpenseAdminService, never()).deleteEntry(any(), any(), any(), any());
+        assertThat(first.getLedgerExpenseId()).isEqualTo(77L);
+        assertThat(first.getPrize()).isEqualTo("커피 쿠폰");
+        assertThat(first.getAmount()).isEqualTo(15000L);
+        assertThat(event.getStatus()).isEqualTo(PrizeEventStatus.CONFIRMED);
+        assertThat(response.winners())
+            .extracting(PrizeWinnerResponse::place, PrizeWinnerResponse::prize, PrizeWinnerResponse::amount, PrizeWinnerResponse::ledgerLinked)
+            .containsExactly(tuple(1, "커피 쿠폰", 15000L, true), tuple(2, "응원", 0L, false));
+        verify(operationAuditLogService).recordPrizeEvent(
+            eq(OperationAuditLogService.ACTION_PRIZE_EVENT_UPDATED), eq(SUPER), eq("YOUR_USERNAME"), eq(5L), eq(1L),
+            eq("10월 이벤트"), eq("result: total 0 -> 15000 (booked 1, changed 0, removed 0)")
+        );
+    }
+
+    @Test
+    void correctsAPaidPrizeInTheLedgerKeepingItsDateAndTakesOneSetToNothingOut() {
+        PrizeEvent event = confirmedEvent();
+        PrizeEventWinner first = winner(1, "A", "커피", 15000, 77L);
+        PrizeEventWinner second = winner(2, "C", null, 5000, 78L);
+        PrizeEventWinner third = winner(3, "D", "응원", 1000, 79L);
+        when(prizeEventWinnerRepository.findByEventIdInOrderByEventIdAscPlaceAsc(List.of(5L))).thenReturn(List.of(first, second, third));
+        when(ledgerExpenseAdminService.findEntry(1L, 77L)).thenReturn(Optional.of(expense(77L, LocalDate.of(2026, 11, 1))));
+        when(ledgerExpenseAdminService.findEntry(1L, 78L)).thenReturn(Optional.of(expense(78L, LocalDate.of(2026, 11, 1))));
+        when(ledgerExpenseAdminService.findEntry(1L, 79L)).thenReturn(Optional.of(expense(79L, LocalDate.of(2026, 11, 1))));
+
+        service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest(
+            " 10월 포인트 이벤트 ", LocalDate.of(2026, 12, 1),
+            List.of(
+                new PrizeWinnerUpdateRequest(1, "커피", 20000L),
+                new PrizeWinnerUpdateRequest(2, null, 0L),
+                new PrizeWinnerUpdateRequest(3, "응원", 1000L)
+            )
+        ), SUPER, null);
+
+        assertThat(event.getTitle()).isEqualTo("10월 포인트 이벤트");
+        ArgumentCaptor<LedgerExpenseEntryUpdateRequest> changed = ArgumentCaptor.forClass(LedgerExpenseEntryUpdateRequest.class);
+        verify(ledgerExpenseAdminService).updateEntry(eq(1L), eq(77L), changed.capture(), eq(SUPER), any());
+        assertThat(changed.getValue().entryDate()).isEqualTo(LocalDate.of(2026, 11, 1));
+        assertThat(changed.getValue().expenseType()).isEqualTo("VARIABLE");
+        assertThat(changed.getValue().category()).isEqualTo(PrizeEventService.LEDGER_CATEGORY);
+        assertThat(changed.getValue().amount()).isEqualTo(20000L);
+        assertThat(changed.getValue().memo()).isEqualTo("10월 포인트 이벤트 1위 · 커피");
+        verify(ledgerExpenseAdminService).deleteEntry(1L, 78L, SUPER, null);
+        assertThat(second.getLedgerExpenseId()).isNull();
+        assertThat(second.getAmount()).isZero();
+        // Same amount and prize, but the event's new name goes into its memo.
+        ArgumentCaptor<LedgerExpenseEntryUpdateRequest> renamed = ArgumentCaptor.forClass(LedgerExpenseEntryUpdateRequest.class);
+        verify(ledgerExpenseAdminService).updateEntry(eq(1L), eq(79L), renamed.capture(), eq(SUPER), any());
+        assertThat(renamed.getValue().memo()).isEqualTo("10월 포인트 이벤트 3위 · 응원");
+        verify(ledgerExpenseAdminService, never()).createEntry(any(), any(), any(), any());
+    }
+
+    @Test
+    void leavesTheLedgerAloneForAWinnerThatDidNotChange() {
+        confirmedEvent();
+        PrizeEventWinner first = winner(1, "A", "커피", 15000, 77L);
+        when(prizeEventWinnerRepository.findByEventIdInOrderByEventIdAscPlaceAsc(List.of(5L))).thenReturn(List.of(first));
+        when(ledgerExpenseAdminService.findEntry(1L, 77L)).thenReturn(Optional.of(expense(77L, LocalDate.of(2026, 11, 1))));
+
+        service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest(
+            "10월 이벤트", null, List.of(new PrizeWinnerUpdateRequest(1, "커피", 15000L))
+        ), SUPER, null);
+
+        verify(ledgerExpenseAdminService, never()).createEntry(any(), any(), any(), any());
+        verify(ledgerExpenseAdminService, never()).updateEntry(any(), any(), any(), any(), any());
+        verify(ledgerExpenseAdminService, never()).deleteEntry(any(), any(), any(), any());
+    }
+
+    @Test
+    void booksAgainAPaidPrizeWhoseExpenseWasDeletedFromTheLedger() {
+        confirmedEvent();
+        PrizeEventWinner first = winner(1, "A", "커피", 15000, 77L);
+        when(prizeEventWinnerRepository.findByEventIdInOrderByEventIdAscPlaceAsc(List.of(5L))).thenReturn(List.of(first));
+        when(ledgerExpenseAdminService.findEntry(1L, 77L)).thenReturn(Optional.empty());
+        when(ledgerExpenseAdminService.createEntry(eq(1L), any(), eq(SUPER), any()))
+            .thenReturn(new LedgerExpenseEntryResponse(90L, null, null, null, null, 18000, null, null, null));
+
+        service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest(
+            "10월 이벤트", LocalDate.of(2026, 12, 1), List.of(new PrizeWinnerUpdateRequest(1, "커피", 18000L))
+        ), SUPER, null);
+
+        verify(ledgerExpenseAdminService, never()).updateEntry(any(), any(), any(), any(), any());
+        assertThat(first.getLedgerExpenseId()).isEqualTo(90L);
+    }
+
+    @Test
+    void correctsOnlyAConfirmedEventNamingEveryWinnerOnce() {
+        PrizeEvent event = confirmedEvent();
+        PrizeEventWinner first = winner(1, "A", null, 0, null);
+        PrizeEventWinner second = winner(2, "C", null, 0, null);
+        when(prizeEventWinnerRepository.findByEventIdInOrderByEventIdAscPlaceAsc(List.of(5L))).thenReturn(List.of(first, second));
+        PrizeWinnerUpdateRequest one = new PrizeWinnerUpdateRequest(1, null, 0L);
+        PrizeWinnerUpdateRequest two = new PrizeWinnerUpdateRequest(2, null, 0L);
+
+        assertThatThrownBy(() -> service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest("t", null, List.of(one)), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest("t", null, List.of(one, one)), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest("t", null,
+            List.of(one, new PrizeWinnerUpdateRequest(3, null, 0L))), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest("t", null,
+            List.of(one, new PrizeWinnerUpdateRequest(2, null, -1L))), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest(" ", null, List.of(one, two)), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        event.setStatus(PrizeEventStatus.OPEN);
+        assertThatThrownBy(() -> service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest("t", null, List.of(one, two)), SUPER, null))
+            .isInstanceOf(MatchConflictException.class);
+        event.setStatus(PrizeEventStatus.CANCELLED);
+        assertThatThrownBy(() -> service.updateResult(1L, 5L, new PrizeEventResultUpdateRequest("t", null, List.of(one, two)), SUPER, null))
+            .isInstanceOf(MatchConflictException.class);
+
+        assertThat(event.getTitle()).isEqualTo("10월 이벤트");
+        verify(prizeEventWinnerRepository, never()).save(any());
+        verify(ledgerExpenseAdminService, never()).createEntry(any(), any(), any(), any());
+        verify(operationAuditLogService, never()).recordPrizeEvent(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    private PrizeEvent confirmedEvent() {
+        PrizeEvent event = openEvent();
+        event.setStatus(PrizeEventStatus.CONFIRMED);
+        return event;
+    }
+
+    private static PrizeEventWinner winner(int place, String nickname, String prize, long amount, Long ledgerExpenseId) {
+        PrizeEventWinner winner = new PrizeEventWinner();
+        winner.setEventId(5L);
+        winner.setPlace(place);
+        winner.setNickname(nickname);
+        winner.setPrize(prize);
+        winner.setAmount(amount);
+        winner.setLedgerExpenseId(ledgerExpenseId);
+        return winner;
+    }
+
+    private static LedgerExpenseEntry expense(Long id, LocalDate date) {
+        LedgerExpenseEntry entry = new LedgerExpenseEntry();
+        ReflectionTestUtils.setField(entry, "id", id);
+        entry.setGroupId(1L);
+        entry.setEntryDate(date);
+        entry.setExpenseType("VARIABLE");
+        entry.setCategory(PrizeEventService.LEDGER_CATEGORY);
+        return entry;
     }
 
     private static PrizeEventEntry entry(Long playerId, long score) {

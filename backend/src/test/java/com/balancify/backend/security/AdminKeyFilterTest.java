@@ -87,6 +87,9 @@ import com.balancify.backend.api.points.PointController;
 import com.balancify.backend.api.points.MatchConfirmationController;
 import com.balancify.backend.api.points.PrizeEventController;
 import com.balancify.backend.api.points.dto.PrizeEventEntriesResponse;
+import com.balancify.backend.api.points.dto.PrizeEventResultUpdateRequest;
+import com.balancify.backend.api.points.dto.PrizeWinnerUpdateRequest;
+import org.mockito.ArgumentCaptor;
 import com.balancify.backend.api.points.dto.PrizeEventEntryResponse;
 import com.balancify.backend.api.points.dto.PrizeEventListResponse;
 import com.balancify.backend.api.points.dto.PrizeEventResponse;
@@ -2518,6 +2521,32 @@ class AdminKeyFilterTest {
             .perform(put("/api/groups/1/prize-events/6").header("X-USER-EMAIL", "superadmin@hei.gg")
                 .contentType(MediaType.APPLICATION_JSON).content(body))
             .andExpect(status().isConflict());
+    }
+
+    @Test
+    void letsOnlySuperAdminsCorrectAConfirmedPrizeEvent() throws Exception {
+        when(pointService.canUsePoints("member@hei.gg")).thenReturn(true);
+        when(prizeEventService.updateResult(eq(1L), eq(5L), any(), eq("superadmin@hei.gg"), any()))
+            .thenReturn(new PrizeEventResponse(5L, "10월", null, null, 1, "CONFIRMED", null, List.of(), List.of(), "POINTS", null));
+        String body = "{\"title\":\"10월\",\"paidOn\":\"2026-12-01\",\"winners\":[{\"place\":1,\"prize\":\"커피\",\"amount\":15000}]}";
+
+        for (String email : List.of("member@hei.gg", "admin@hei.gg")) {
+            mockMvc
+                .perform(put("/api/groups/1/prize-events/5/result").header("X-USER-EMAIL", email)
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        }
+        verify(prizeEventService, never()).updateResult(any(), any(), any(), any(), any());
+
+        mockMvc
+            .perform(put("/api/groups/1/prize-events/5/result").header("X-USER-EMAIL", "superadmin@hei.gg")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("CONFIRMED"));
+        ArgumentCaptor<PrizeEventResultUpdateRequest> sent = ArgumentCaptor.forClass(PrizeEventResultUpdateRequest.class);
+        verify(prizeEventService).updateResult(eq(1L), eq(5L), sent.capture(), eq("superadmin@hei.gg"), any());
+        assertThat(sent.getValue().winners()).extracting(PrizeWinnerUpdateRequest::place, PrizeWinnerUpdateRequest::amount)
+            .containsExactly(org.assertj.core.api.Assertions.tuple(1, 15000L));
     }
 
     @Test
