@@ -54,6 +54,11 @@ spring:
     properties:
       hibernate:
         format_sql: false
+        # Each flush updates rows in primary-key order, not in the order they were loaded. A match
+        # result updates its players in one flush, so two results with players in common lock them
+        # in the same order and one waits for the other; in participant order they deadlocked
+        # (2026-11-22, HEIFAM-BACKEND-2).
+        order_updates: true
 
 logging:
   level:
