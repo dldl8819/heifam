@@ -1447,6 +1447,13 @@ export type PrizeEventEntry = {
   score: number
 }
 
+// A MANUAL event's number as stored, with the player's nickname; read by a super admin to edit it.
+export type PrizeEventEntryRow = {
+  playerId: number
+  nickname: string
+  score: number
+}
+
 export type PrizeWinnerPick = {
   pointAccountId: number | null
   playerId: number | null

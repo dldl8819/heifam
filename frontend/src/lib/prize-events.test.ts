@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildPrizeWinners,
+  EMPTY_PRIZE_EVENT_FORM,
   initialPrizeDrafts,
   parseManualEntries,
   parsePrizeAmount,
+  prizeEventFormValues,
   prizeEventMetric,
 } from '@/lib/prize-events'
-import type { PrizeCandidate } from '@/types/api'
+import type { PrizeCandidate, PrizeEvent } from '@/types/api'
 
 const candidates: PrizeCandidate[] = [
   { rank: 1, pointAccountId: 11, nickname: 'YOUR_USERNAME_1', points: 9 },
@@ -78,5 +80,67 @@ describe('prize event helpers', () => {
     expect(parsed.repeated).toEqual(['YOUR_USERNAME_1'])
     expect(parsed.unreadable).toEqual(['제목 줄'])
     expect(prizeEventMetric({ metric: 'MANUAL' })).toBe('MANUAL')
+  })
+
+  it('fills the edit form with what an event was started with', () => {
+    const event: PrizeEvent = {
+      eventId: 5,
+      title: '11월 최다 출전',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      winnerCount: 3,
+      status: 'OPEN',
+      confirmedAt: null,
+      candidates: [],
+      winners: [],
+      metric: 'GAMES',
+      unitLabel: null,
+    }
+
+    expect(prizeEventFormValues(event, [])).toEqual({
+      title: '11월 최다 출전',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      winnerCount: '3',
+      metric: 'GAMES',
+      // Kept ready in case the kind is switched to numbers entered by hand.
+      unitLabel: EMPTY_PRIZE_EVENT_FORM.unitLabel,
+      manualText: '',
+    })
+    // An event from before the choice is ranked by points.
+    expect(prizeEventFormValues({ ...event, metric: undefined }, []).metric).toBe('POINTS')
+  })
+
+  it('puts a manual event’s numbers back as the lines they were pasted from', () => {
+    const roster = [
+      { id: 1, nickname: 'YOUR_USERNAME_1' },
+      { id: 2, nickname: 'YOUR USERNAME 2' },
+    ]
+    const event: PrizeEvent = {
+      eventId: 6,
+      title: '11월 채팅',
+      periodStart: '2026-11-01',
+      periodEnd: '2026-11-30',
+      winnerCount: 2,
+      status: 'OPEN',
+      confirmedAt: null,
+      candidates: [],
+      winners: [],
+      metric: 'MANUAL',
+      unitLabel: '채팅',
+    }
+    const entries = [
+      { playerId: 1, nickname: 'YOUR_USERNAME_1', score: 1427 },
+      { playerId: 2, nickname: 'YOUR USERNAME 2', score: 359 },
+    ]
+
+    const values = prizeEventFormValues(event, entries)
+
+    expect(values.unitLabel).toBe('채팅')
+    expect(values.manualText).toBe('YOUR_USERNAME_1 1427\nYOUR USERNAME 2 359')
+    expect(parseManualEntries(values.manualText, roster).entries).toEqual([
+      { playerId: 1, score: 1427 },
+      { playerId: 2, score: 359 },
+    ])
   })
 })

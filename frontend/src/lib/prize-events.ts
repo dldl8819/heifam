@@ -1,4 +1,50 @@
-import type { PrizeCandidate, PrizeEventEntry, PrizeEventMetric, PrizeWinnerPick } from '@/types/api'
+import type {
+  PrizeCandidate,
+  PrizeEvent,
+  PrizeEventEntry,
+  PrizeEventEntryRow,
+  PrizeEventMetric,
+  PrizeWinnerPick,
+} from '@/types/api'
+
+/** What the form asks for, as typed: the same form starts an event and edits one. */
+export type PrizeEventFormValues = {
+  title: string
+  periodStart: string
+  periodEnd: string
+  winnerCount: string
+  metric: PrizeEventMetric
+  // MANUAL only.
+  unitLabel: string
+  manualText: string
+}
+
+export const EMPTY_PRIZE_EVENT_FORM: PrizeEventFormValues = {
+  title: '',
+  periodStart: '',
+  periodEnd: '',
+  winnerCount: '3',
+  metric: 'POINTS',
+  unitLabel: '채팅',
+  manualText: '',
+}
+
+/**
+ * An event's settings for the edit form. A MANUAL event's numbers come back as the lines they were
+ * pasted as ("닉네임 숫자"), so they read against the roster again when saved.
+ */
+export function prizeEventFormValues(event: PrizeEvent, entries: PrizeEventEntryRow[]): PrizeEventFormValues {
+  const metric = prizeEventMetric(event)
+  return {
+    title: event.title,
+    periodStart: event.periodStart,
+    periodEnd: event.periodEnd,
+    winnerCount: String(event.winnerCount),
+    metric,
+    unitLabel: metric === 'MANUAL' && event.unitLabel ? event.unitLabel : EMPTY_PRIZE_EVENT_FORM.unitLabel,
+    manualText: metric === 'MANUAL' ? entries.map((entry) => `${entry.nickname} ${entry.score}`).join('\n') : '',
+  }
+}
 
 export type PrizeDraft = {
   selected: boolean

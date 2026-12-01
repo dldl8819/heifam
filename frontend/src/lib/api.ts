@@ -84,6 +84,7 @@ import type {
   PrizeEvent,
   PrizeEventCreateRequest,
   PrizeEventConfirmRequest,
+  PrizeEventEntryRow,
   RatingRecalculationRequest,
   RatingRecalculationResponse,
   RecentMatchItem,
@@ -1955,6 +1956,18 @@ export const apiClient = {
       { method: 'POST', body: JSON.stringify(payload) },
       { requireUserEmail: true, includeUserEmail: true }
     ),
+  // Super admins only, before the winners are confirmed; the body replaces the event's settings.
+  updatePrizeEvent: (groupId: number, eventId: number, payload: PrizeEventCreateRequest) =>
+    apiRequest<PrizeEvent>(
+      `/api/groups/${groupId}/prize-events/${eventId}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      { requireUserEmail: true, includeUserEmail: true }
+    ),
+  getPrizeEventEntries: (groupId: number, eventId: number) =>
+    apiRequest<{ entries: PrizeEventEntryRow[] }>(`/api/groups/${groupId}/prize-events/${eventId}/entries`, undefined, {
+      requireUserEmail: true,
+      includeUserEmail: true,
+    }),
   confirmPrizeEvent: (groupId: number, eventId: number, payload: PrizeEventConfirmRequest) =>
     apiRequest<PrizeEvent>(
       `/api/groups/${groupId}/prize-events/${eventId}/confirm`,

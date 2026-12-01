@@ -9,7 +9,7 @@ const TEMP_GROUP_ID = 1
 
 /**
  * The prize events by points earned, for members. Admins start one, as they post a notice; super
- * admins confirm or cancel it (the backend enforces the same).
+ * admins edit it until its winners are confirmed, confirm or cancel it (the backend enforces the same).
  */
 export default function EventsPage() {
   const { isAdmin, isSuperAdmin } = useAdminAuth()

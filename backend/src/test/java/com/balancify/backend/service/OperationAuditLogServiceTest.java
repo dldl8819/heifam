@@ -168,6 +168,18 @@ class OperationAuditLogServiceTest {
     }
 
     @Test
+    void namesAnEditedPrizeEvent() {
+        operationAuditLogService.recordPrizeEvent(
+            OperationAuditLogService.ACTION_PRIZE_EVENT_UPDATED, "ops@example.com", "운영진", 5L, 1L, "11월 이벤트", "before: … / after: …"
+        );
+
+        ArgumentCaptor<OperationAuditLog> logCaptor = ArgumentCaptor.forClass(OperationAuditLog.class);
+        verify(operationAuditLogRepository).save(logCaptor.capture());
+        assertThat(logCaptor.getValue().getAction()).isEqualTo("PRIZE_EVENT_UPDATED");
+        assertThat(logCaptor.getValue().getSummary()).isEqualTo("상품 이벤트 수정");
+    }
+
+    @Test
     void recordsAnEarlyPredictionClose() {
         operationAuditLogService.recordPredictionsClosed("ops@example.com", "운영진", 30L, 1L);
 
