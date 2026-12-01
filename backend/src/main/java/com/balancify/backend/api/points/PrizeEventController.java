@@ -5,6 +5,7 @@ import com.balancify.backend.api.points.dto.PrizeEventCreateRequest;
 import com.balancify.backend.api.points.dto.PrizeEventEntriesResponse;
 import com.balancify.backend.api.points.dto.PrizeEventListResponse;
 import com.balancify.backend.api.points.dto.PrizeEventResponse;
+import com.balancify.backend.api.points.dto.PrizeEventResultUpdateRequest;
 import com.balancify.backend.security.AuthenticatedRequestResolver;
 import com.balancify.backend.service.AccessControlService;
 import com.balancify.backend.service.PointService;
@@ -26,8 +27,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Prize events are seen by whoever can use points. Admins create them, as they post notices; only
- * super admins edit one before its winners are picked, confirm or cancel them, as confirming writes
- * the donation ledger, and delete one they cancelled.
+ * super admins edit them, confirm or cancel them, as confirming writes the donation ledger, correct a
+ * confirmed one's prizes and amounts, and delete one they cancelled.
  */
 @RestController
 @RequestMapping("/api/groups/{groupId}/prize-events")
@@ -79,6 +80,24 @@ public class PrizeEventController {
     ) {
         String requestEmail = requireSuperAdmin(request);
         return handle(() -> prizeEventService.update(
+            groupId,
+            eventId,
+            requestBody,
+            requestEmail,
+            resolveNickname(requestEmail)
+        ));
+    }
+
+    // A confirmed event's name and each winner's prize and amount; the ledger follows.
+    @PutMapping("/{eventId}/result")
+    public PrizeEventResponse updateResult(
+        @PathVariable Long groupId,
+        @PathVariable Long eventId,
+        @RequestBody PrizeEventResultUpdateRequest requestBody,
+        HttpServletRequest request
+    ) {
+        String requestEmail = requireSuperAdmin(request);
+        return handle(() -> prizeEventService.updateResult(
             groupId,
             eventId,
             requestBody,

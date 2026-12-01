@@ -1466,6 +1466,20 @@ export type PrizeEventConfirmRequest = {
   winners: PrizeWinnerPick[]
 }
 
+// A confirmed winner, named by place, with the prize and amount it should have.
+export type PrizeWinnerUpdate = {
+  place: number
+  prize: string | null
+  amount: number
+}
+
+// A super admin's correction of a confirmed event; paidOn dates a prize booked for the first time.
+export type PrizeEventResultUpdateRequest = {
+  title: string
+  paidOn: string | null
+  winners: PrizeWinnerUpdate[]
+}
+
 export type TeamScoreEntry = {
   rank: number
   playerId: number

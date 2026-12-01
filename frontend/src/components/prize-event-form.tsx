@@ -17,7 +17,7 @@ type PrizeEventFormProps = {
   onError: (message: string) => void
   // Editing: the form closes without saving.
   onClose?: () => void
-  // Editing: names the event the form changes, and the note on what an edit replaces.
+  // Editing: names the event the form changes.
   editingTitle?: string
 }
 
@@ -156,9 +156,6 @@ export function PrizeEventForm({
             <p key={problem} className="text-xs text-rose-600 dark:text-rose-300">{problem}</p>
           ))}
         </div>
-      )}
-      {editing && (
-        <p className="text-xs text-slate-500 dark:text-slate-400 sm:col-span-full">{t('prizeEvents.form.editNote')}</p>
       )}
     </form>
   )

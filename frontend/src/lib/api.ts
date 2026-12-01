@@ -85,6 +85,7 @@ import type {
   PrizeEventCreateRequest,
   PrizeEventConfirmRequest,
   PrizeEventEntryRow,
+  PrizeEventResultUpdateRequest,
   RatingRecalculationRequest,
   RatingRecalculationResponse,
   RecentMatchItem,
@@ -1960,6 +1961,14 @@ export const apiClient = {
   updatePrizeEvent: (groupId: number, eventId: number, payload: PrizeEventCreateRequest) =>
     apiRequest<PrizeEvent>(
       `/api/groups/${groupId}/prize-events/${eventId}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+      { requireUserEmail: true, includeUserEmail: true }
+    ),
+  // Super admins only, on a confirmed event: its name and each winner's prize and amount; the
+  // backend changes the ledger expenses to match.
+  updatePrizeEventResult: (groupId: number, eventId: number, payload: PrizeEventResultUpdateRequest) =>
+    apiRequest<PrizeEvent>(
+      `/api/groups/${groupId}/prize-events/${eventId}/result`,
       { method: 'PUT', body: JSON.stringify(payload) },
       { requireUserEmail: true, includeUserEmail: true }
     ),

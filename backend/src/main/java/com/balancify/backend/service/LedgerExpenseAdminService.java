@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.NoSuchElementException;
+import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -89,6 +90,12 @@ public class LedgerExpenseAdminService {
 
         String authorNickname = safeTrim(accessControlService.resolveAccessProfile(entry.getAuthorEmail()).nickname());
         return toResponse(entry, authorNickname.isEmpty() ? null : authorNickname);
+    }
+
+    /** An expense of the group, if it is still there: it may have been deleted on the ledger page. */
+    @Transactional(readOnly = true)
+    public Optional<LedgerExpenseEntry> findEntry(Long groupId, Long entryId) {
+        return ledgerExpenseEntryRepository.findByIdAndGroupId(entryId, groupId);
     }
 
     @Transactional
