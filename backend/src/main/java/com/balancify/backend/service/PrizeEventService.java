@@ -5,7 +5,9 @@ import com.balancify.backend.api.group.dto.LedgerExpenseEntryResponse;
 import com.balancify.backend.api.points.dto.PrizeCandidateResponse;
 import com.balancify.backend.api.points.dto.PrizeEventConfirmRequest;
 import com.balancify.backend.api.points.dto.PrizeEventCreateRequest;
+import com.balancify.backend.api.points.dto.PrizeEventEntriesResponse;
 import com.balancify.backend.api.points.dto.PrizeEventEntryRequest;
+import com.balancify.backend.api.points.dto.PrizeEventEntryResponse;
 import com.balancify.backend.api.points.dto.PrizeEventListResponse;
 import com.balancify.backend.api.points.dto.PrizeEventResponse;
 import com.balancify.backend.api.points.dto.PrizeWinnerRequest;
@@ -146,6 +148,92 @@ public class PrizeEventService {
         String actorEmail,
         String actorNickname
     ) {
+        EventSettings settings = settings(groupId, request);
+
+        PrizeEvent event = new PrizeEvent();
+        event.setGroupId(groupId);
+        settings.applyTo(event);
+        prizeEventRepository.save(event);
+        saveEntries(event.getId(), settings.manualScores());
+        operationAuditLogService.recordPrizeEvent(
+            OperationAuditLogService.ACTION_PRIZE_EVENT_CREATED,
+            actorEmail,
+            actorNickname,
+            event.getId(),
+            groupId,
+            settings.title(),
+            settings.describe()
+        );
+        return toResponse(event, List.of());
+    }
+
+    /**
+     * A super admin changes an event before its winners are picked, with the same form it was started
+     * with: name, period, winner count, what ranks it and, for a MANUAL event, the numbers entered,
+     * which replace the old ones. A confirmed event has paid its prizes into the ledger under its name,
+     * and a cancelled one is only kept to be deleted, so neither changes.
+     */
+    @Transactional
+    public PrizeEventResponse update(
+        Long groupId,
+        Long eventId,
+        PrizeEventCreateRequest request,
+        String actorEmail,
+        String actorNickname
+    ) {
+        PrizeEvent event = prizeEventRepository.findForUpdate(eventId, groupId)
+            .orElseThrow(() -> new NoSuchElementException("Prize event not found: " + eventId));
+        if (event.getStatus() != PrizeEventStatus.OPEN) {
+            throw new MatchConflictException("확정하거나 취소한 이벤트는 수정할 수 없습니다.");
+        }
+        EventSettings settings = settings(groupId, request);
+
+        String before = event.getTitle() + ", " + describe(event);
+        boolean hadEntries = event.getMetric() == PrizeEventMetric.MANUAL;
+        settings.applyTo(event);
+        prizeEventRepository.save(event);
+        if (hadEntries || settings.metric() == PrizeEventMetric.MANUAL) {
+            prizeEventEntryRepository.deleteAllOfEvent(event.getId());
+        }
+        saveEntries(event.getId(), settings.manualScores());
+        operationAuditLogService.recordPrizeEvent(
+            OperationAuditLogService.ACTION_PRIZE_EVENT_UPDATED,
+            actorEmail,
+            actorNickname,
+            event.getId(),
+            groupId,
+            settings.title(),
+            "before: " + before + " / after: " + settings.title() + ", " + settings.describe()
+        );
+        return toResponse(event, List.of());
+    }
+
+    /**
+     * Every number entered for an event, highest first, with each player's nickname as it reads now,
+     * so the edit form can show them as they were pasted. A player who left is no candidate and is
+     * left out. Members see only the candidates on the list.
+     */
+    @Transactional(readOnly = true)
+    public PrizeEventEntriesResponse entries(Long groupId, Long eventId) {
+        PrizeEvent event = prizeEventRepository.findById(eventId)
+            .filter(found -> groupId.equals(found.getGroupId()))
+            .orElseThrow(() -> new NoSuchElementException("Prize event not found: " + eventId));
+        List<PrizeEventEntry> entries = prizeEventEntryRepository.findByEventIdOrderByScoreDescPlayerIdAsc(event.getId());
+        Map<Long, Player> players = new HashMap<>();
+        playerRepository.findAllById(entries.stream().map(PrizeEventEntry::getPlayerId).toList())
+            .forEach(player -> players.put(player.getId(), player));
+        return new PrizeEventEntriesResponse(entries.stream()
+            .filter(entry -> !PlayerIdentityPolicy.isIdentityHidden(players.get(entry.getPlayerId())))
+            .map(entry -> new PrizeEventEntryResponse(
+                entry.getPlayerId(),
+                players.get(entry.getPlayerId()).getNickname(),
+                entry.getScore()
+            ))
+            .toList());
+    }
+
+    // What the form asks for, checked the same way when an event is started and when it is edited.
+    private EventSettings settings(Long groupId, PrizeEventCreateRequest request) {
         if (request == null) {
             throw new IllegalArgumentException("Request body is required");
         }
@@ -172,34 +260,49 @@ public class PrizeEventService {
             }
             manualScores = manualScores(groupId, request.entries());
         }
+        return new EventSettings(title, start, end, winnerCount, metric, unitLabel, manualScores);
+    }
 
-        PrizeEvent event = new PrizeEvent();
-        event.setGroupId(groupId);
-        event.setTitle(title);
-        event.setPeriodStart(start);
-        event.setPeriodEnd(end);
-        event.setWinnerCount(winnerCount);
-        event.setMetric(metric);
-        event.setUnitLabel(unitLabel);
-        prizeEventRepository.save(event);
+    private void saveEntries(Long eventId, Map<Long, Long> manualScores) {
         for (Map.Entry<Long, Long> score : manualScores.entrySet()) {
             PrizeEventEntry entry = new PrizeEventEntry();
-            entry.setEventId(event.getId());
+            entry.setEventId(eventId);
             entry.setPlayerId(score.getKey());
             entry.setScore(score.getValue());
             prizeEventEntryRepository.save(entry);
         }
-        operationAuditLogService.recordPrizeEvent(
-            OperationAuditLogService.ACTION_PRIZE_EVENT_CREATED,
-            actorEmail,
-            actorNickname,
-            event.getId(),
-            groupId,
-            title,
-            start + "~" + end + ", winners=" + winnerCount + ", by=" + metric
-                + (metric == PrizeEventMetric.MANUAL ? " (" + unitLabel + ", entries=" + manualScores.size() + ")" : "")
-        );
-        return toResponse(event, List.of());
+    }
+
+    // An event as stored, for the audit log; how many numbers a MANUAL one had is not read for it.
+    private static String describe(PrizeEvent event) {
+        return event.getPeriodStart() + "~" + event.getPeriodEnd() + ", winners=" + event.getWinnerCount()
+            + ", by=" + event.getMetric()
+            + (event.getMetric() == PrizeEventMetric.MANUAL ? " (" + event.getUnitLabel() + ")" : "");
+    }
+
+    private record EventSettings(
+        String title,
+        LocalDate start,
+        LocalDate end,
+        int winnerCount,
+        PrizeEventMetric metric,
+        String unitLabel,
+        Map<Long, Long> manualScores
+    ) {
+
+        void applyTo(PrizeEvent event) {
+            event.setTitle(title);
+            event.setPeriodStart(start);
+            event.setPeriodEnd(end);
+            event.setWinnerCount(winnerCount);
+            event.setMetric(metric);
+            event.setUnitLabel(unitLabel);
+        }
+
+        String describe() {
+            return start + "~" + end + ", winners=" + winnerCount + ", by=" + metric
+                + (metric == PrizeEventMetric.MANUAL ? " (" + unitLabel + ", entries=" + manualScores.size() + ")" : "");
+        }
     }
 
     /**

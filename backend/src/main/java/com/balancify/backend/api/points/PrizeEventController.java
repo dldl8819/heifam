@@ -2,6 +2,7 @@ package com.balancify.backend.api.points;
 
 import com.balancify.backend.api.points.dto.PrizeEventConfirmRequest;
 import com.balancify.backend.api.points.dto.PrizeEventCreateRequest;
+import com.balancify.backend.api.points.dto.PrizeEventEntriesResponse;
 import com.balancify.backend.api.points.dto.PrizeEventListResponse;
 import com.balancify.backend.api.points.dto.PrizeEventResponse;
 import com.balancify.backend.security.AuthenticatedRequestResolver;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -24,8 +26,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Prize events are seen by whoever can use points. Admins create them, as they post notices; only
- * super admins confirm or cancel them, as confirming writes the donation ledger, and delete one they
- * cancelled.
+ * super admins edit one before its winners are picked, confirm or cancel them, as confirming writes
+ * the donation ledger, and delete one they cancelled.
  */
 @RestController
 @RequestMapping("/api/groups/{groupId}/prize-events")
@@ -65,6 +67,35 @@ public class PrizeEventController {
     ) {
         String requestEmail = requireAdmin(request);
         return handle(() -> prizeEventService.create(groupId, requestBody, requestEmail, resolveNickname(requestEmail)));
+    }
+
+    // The body is the one an event is started with; it replaces what the event was started with.
+    @PutMapping("/{eventId}")
+    public PrizeEventResponse update(
+        @PathVariable Long groupId,
+        @PathVariable Long eventId,
+        @RequestBody PrizeEventCreateRequest requestBody,
+        HttpServletRequest request
+    ) {
+        String requestEmail = requireSuperAdmin(request);
+        return handle(() -> prizeEventService.update(
+            groupId,
+            eventId,
+            requestBody,
+            requestEmail,
+            resolveNickname(requestEmail)
+        ));
+    }
+
+    // Every number a MANUAL event was given, for the edit form; members see only the candidates.
+    @GetMapping("/{eventId}/entries")
+    public PrizeEventEntriesResponse entries(
+        @PathVariable Long groupId,
+        @PathVariable Long eventId,
+        HttpServletRequest request
+    ) {
+        requireSuperAdmin(request);
+        return handle(() -> prizeEventService.entries(groupId, eventId));
     }
 
     @PostMapping("/{eventId}/confirm")

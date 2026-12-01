@@ -31,6 +31,7 @@ const AUDIT_ACTION_FILTER_OPTIONS = [
   'BALANCE_SERIES_CANCELLED',
   'PREDICTIONS_CLOSED',
   'PRIZE_EVENT_CREATED',
+  'PRIZE_EVENT_UPDATED',
   'PRIZE_EVENT_CONFIRMED',
   'PRIZE_EVENT_CANCELLED',
   'PRIZE_DRAW_SAVED',
@@ -154,6 +155,8 @@ function getActionLabel(action: string): string {
       return t('audit.actions.prizeEventCancelled')
     case 'PRIZE_EVENT_DELETED':
       return t('audit.actions.prizeEventDeleted')
+    case 'PRIZE_EVENT_UPDATED':
+      return t('audit.actions.prizeEventUpdated')
     case 'PRIZE_DRAW_SAVED':
       return t('audit.actions.prizeDrawSaved')
     case 'PRIZE_DRAW_DELETED':

@@ -1,24 +1,28 @@
 'use client'
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { apiClient } from '@/lib/api'
+import { PrizeEventForm } from '@/components/prize-event-form'
 import { LoadingIndicator } from '@/components/ui/loading-indicator'
 import { t } from '@/lib/i18n'
 import {
   buildPrizeWinners,
+  EMPTY_PRIZE_EVENT_FORM,
   initialPrizeDrafts,
-  parseManualEntries,
   prizeCandidateKey,
+  prizeEventFormValues,
   prizeEventMetric,
   type PrizeDraft,
+  type PrizeEventFormValues,
 } from '@/lib/prize-events'
-import type { PlayerRosterItem, PrizeEvent, PrizeEventMetric } from '@/types/api'
+import type { PrizeEvent, PrizeEventCreateRequest } from '@/types/api'
 
 type PrizeEventsPanelProps = {
   groupId: number
   // Admins start an event, as they post a notice.
   canCreate: boolean
-  // Super admins pick the winners and confirm or cancel: confirming writes the donation ledger.
+  // Super admins edit an event before its winners are picked, pick them and confirm or cancel:
+  // confirming writes the donation ledger.
   canManage: boolean
 }
 
@@ -60,14 +64,8 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
   const [error, setError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState<boolean>(false)
-  const [title, setTitle] = useState<string>('')
-  const [periodStart, setPeriodStart] = useState<string>('')
-  const [periodEnd, setPeriodEnd] = useState<string>('')
-  const [winnerCount, setWinnerCount] = useState<string>('3')
-  const [metric, setMetric] = useState<PrizeEventMetric>('POINTS')
-  const [unitLabel, setUnitLabel] = useState<string>('채팅')
-  const [manualText, setManualText] = useState<string>('')
-  const [roster, setRoster] = useState<PlayerRosterItem[] | null>(null)
+  // The event a super admin is editing, with what its form starts from.
+  const [editing, setEditing] = useState<{ eventId: number; values: PrizeEventFormValues } | null>(null)
   const [drafts, setDrafts] = useState<Record<number, Record<string, PrizeDraft>>>({})
   const [paidOn, setPaidOn] = useState<Record<number, string>>({})
 
@@ -96,58 +94,58 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
     void load()
   }, [load])
 
-  // The roster names what is pasted for a MANUAL event; read once, when that kind is picked.
-  useEffect(() => {
-    if (metric !== 'MANUAL' || roster !== null) {
-      return
-    }
-    let cancelled = false
-    apiClient
-      .getGroupPlayers(groupId)
-      .then((players) => {
-        if (!cancelled) {
-          setRoster(players)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setError(t('prizeEvents.form.rosterError'))
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [groupId, metric, roster])
-
-  const manual = useMemo(() => parseManualEntries(manualText, roster ?? []), [manualText, roster])
-  const manualProblems = [
-    manual.unknown.length > 0 ? t('prizeEvents.form.manualUnknown', { names: manual.unknown.join(', ') }) : null,
-    manual.repeated.length > 0 ? t('prizeEvents.form.manualRepeated', { names: manual.repeated.join(', ') }) : null,
-    manual.unreadable.length > 0 ? t('prizeEvents.form.manualUnreadable', { lines: manual.unreadable.join(' / ') }) : null,
-  ].filter((problem): problem is string => problem !== null)
-
-  const handleCreate = async (formEvent: FormEvent<HTMLFormElement>) => {
-    formEvent.preventDefault()
-    if (metric === 'MANUAL' && (manual.entries.length === 0 || manualProblems.length > 0)) {
-      setError(manualProblems[0] ?? t('prizeEvents.form.manualEmpty'))
-      return
-    }
+  const handleCreate = async (payload: PrizeEventCreateRequest): Promise<boolean> => {
     setBusy(true)
     setMessage(null)
     try {
-      await apiClient.createPrizeEvent(groupId, {
-        title: title.trim(),
-        periodStart,
-        periodEnd,
-        winnerCount: Number(winnerCount),
-        metric,
-        ...(metric === 'MANUAL' ? { unitLabel: unitLabel.trim(), entries: manual.entries } : {}),
-      })
-      setTitle('')
-      setManualText('')
+      await apiClient.createPrizeEvent(groupId, payload)
       await load()
+      return true
     } catch (createError) {
       setError(describeError(createError, t('prizeEvents.saveError')))
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // A MANUAL event's numbers are read first, so its form starts with them as they were pasted.
+  const startEdit = async (event: PrizeEvent) => {
+    setMessage(null)
+    setError(null)
+    if (prizeEventMetric(event) !== 'MANUAL') {
+      setEditing({ eventId: event.eventId, values: prizeEventFormValues(event, []) })
+      return
+    }
+    setBusy(true)
+    try {
+      const response = await apiClient.getPrizeEventEntries(groupId, event.eventId)
+      setEditing({ eventId: event.eventId, values: prizeEventFormValues(event, response.entries) })
+    } catch (entriesError) {
+      setError(describeError(entriesError, t('prizeEvents.editLoadError')))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleUpdate = async (eventId: number, payload: PrizeEventCreateRequest): Promise<boolean> => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await apiClient.updatePrizeEvent(groupId, eventId, payload)
+      // The candidates may differ now; the picks start again from them.
+      setDrafts((previous) => {
+        const next = { ...previous }
+        delete next[eventId]
+        return next
+      })
+      setEditing(null)
+      setMessage(t('prizeEvents.updated', { title: payload.title }))
+      await load()
+      return true
+    } catch (updateError) {
+      setError(describeError(updateError, t('prizeEvents.saveError')))
+      return false
     } finally {
       setBusy(false)
     }
@@ -234,59 +232,14 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
       {message && <p className="text-xs text-emerald-700 dark:text-emerald-300">{message}</p>}
 
       {canCreate && (
-        <form onSubmit={handleCreate} className="grid gap-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-800/60 sm:grid-cols-[2fr_1fr_1fr_auto_auto_auto] sm:items-end">
-          <label className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-            <span>{t('prizeEvents.form.title')}</span>
-            <input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={100} required className={`${INPUT_CLASS} w-full`} placeholder={t('prizeEvents.form.titlePlaceholder')} />
-          </label>
-          <label className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-            <span>{t('prizeEvents.form.start')}</span>
-            <input type="date" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} required className={`${INPUT_CLASS} w-full`} />
-          </label>
-          <label className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-            <span>{t('prizeEvents.form.end')}</span>
-            <input type="date" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} required className={`${INPUT_CLASS} w-full`} />
-          </label>
-          <label className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-            <span>{t('prizeEvents.form.metric')}</span>
-            <select value={metric} onChange={(event) => setMetric(event.target.value as PrizeEventMetric)} className={`${INPUT_CLASS} w-full`}>
-              <option value="POINTS">{t('prizeEvents.form.metricPoints')}</option>
-              <option value="GAMES">{t('prizeEvents.form.metricGames')}</option>
-              <option value="MANUAL">{t('prizeEvents.form.metricManual')}</option>
-            </select>
-          </label>
-          <label className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-            <span>{t('prizeEvents.form.winners')}</span>
-            <input type="number" min={1} max={20} value={winnerCount} onChange={(event) => setWinnerCount(event.target.value)} required className={`${INPUT_CLASS} w-20`} />
-          </label>
-          <button type="submit" disabled={busy} className={PRIMARY_BUTTON_CLASS}>
-            {t('prizeEvents.form.create')}
-          </button>
-          {metric === 'MANUAL' && (
-            <div className="space-y-2 sm:col-span-full">
-              <label className="block space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                <span>{t('prizeEvents.form.unit')}</span>
-                <input value={unitLabel} onChange={(event) => setUnitLabel(event.target.value)} maxLength={20} required className={`${INPUT_CLASS} w-32`} />
-              </label>
-              <label className="block space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                <span>{t('prizeEvents.form.manualEntries')}</span>
-                <textarea
-                  value={manualText}
-                  onChange={(event) => setManualText(event.target.value)}
-                  rows={6}
-                  placeholder={t('prizeEvents.form.manualPlaceholder')}
-                  className={`${INPUT_CLASS} w-full font-mono`}
-                />
-              </label>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {roster === null ? t('common.loading') : t('prizeEvents.form.manualCount', { count: manual.entries.length })}
-              </p>
-              {manualProblems.map((problem) => (
-                <p key={problem} className="text-xs text-rose-600 dark:text-rose-300">{problem}</p>
-              ))}
-            </div>
-          )}
-        </form>
+        <PrizeEventForm
+          groupId={groupId}
+          initialValues={EMPTY_PRIZE_EVENT_FORM}
+          submitLabel={t('prizeEvents.form.create')}
+          busy={busy}
+          onSubmit={handleCreate}
+          onError={setError}
+        />
       )}
 
       {loading && <LoadingIndicator label={t('common.loading')} />}
@@ -313,6 +266,11 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                   {t(`prizeEvents.status.${event.status}`)}
                 </span>
+                {canManage && event.status === 'OPEN' && editing?.eventId !== event.eventId && (
+                  <button type="button" disabled={busy} onClick={() => void startEdit(event)} className={SECONDARY_BUTTON_CLASS}>
+                    {t('prizeEvents.edit')}
+                  </button>
+                )}
                 {canManage && event.status === 'CANCELLED' && (
                   <button type="button" disabled={busy} onClick={() => void handleDelete(event)} className={SECONDARY_BUTTON_CLASS}>
                     {t('prizeEvents.delete')}
@@ -321,7 +279,20 @@ export function PrizeEventsPanel({ groupId, canCreate, canManage }: PrizeEventsP
               </div>
             </div>
 
-            {event.status === 'OPEN' && (
+            {canManage && event.status === 'OPEN' && editing?.eventId === event.eventId && (
+              <PrizeEventForm
+                groupId={groupId}
+                initialValues={editing.values}
+                submitLabel={t('prizeEvents.form.save')}
+                busy={busy}
+                onSubmit={(payload) => handleUpdate(event.eventId, payload)}
+                onError={setError}
+                onClose={() => setEditing(null)}
+                editingTitle={event.title}
+              />
+            )}
+
+            {event.status === 'OPEN' && editing?.eventId !== event.eventId && (
               <div className="space-y-2">
                 {event.candidates.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400">{t('prizeEvents.noCandidates')}</p>

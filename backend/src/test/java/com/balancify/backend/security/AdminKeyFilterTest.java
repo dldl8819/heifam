@@ -86,6 +86,8 @@ import com.balancify.backend.api.match.dto.MultiBalanceWaitingPlayerResponse;
 import com.balancify.backend.api.points.PointController;
 import com.balancify.backend.api.points.MatchConfirmationController;
 import com.balancify.backend.api.points.PrizeEventController;
+import com.balancify.backend.api.points.dto.PrizeEventEntriesResponse;
+import com.balancify.backend.api.points.dto.PrizeEventEntryResponse;
 import com.balancify.backend.api.points.dto.PrizeEventListResponse;
 import com.balancify.backend.api.points.dto.PrizeEventResponse;
 import com.balancify.backend.api.prediction.PredictionController;
@@ -2476,6 +2478,46 @@ class AdminKeyFilterTest {
             .perform(delete("/api/groups/1/prize-events/5").header("X-USER-EMAIL", "superadmin@hei.gg"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.events").isArray());
+    }
+
+    @Test
+    void letsOnlySuperAdminsEditAPrizeEventOrReadTheNumbersEnteredForIt() throws Exception {
+        when(pointService.canUsePoints("member@hei.gg")).thenReturn(true);
+        when(prizeEventService.update(eq(1L), eq(5L), any(), eq("superadmin@hei.gg"), any()))
+            .thenReturn(new PrizeEventResponse(5L, "11월", null, null, 3, "OPEN", null, List.of(), List.of(), "GAMES", null));
+        when(prizeEventService.entries(1L, 5L))
+            .thenReturn(new PrizeEventEntriesResponse(List.of(new PrizeEventEntryResponse(22L, "노바", 427L))));
+        String body = "{\"title\":\"11월\",\"periodStart\":\"2026-11-01\",\"periodEnd\":\"2026-11-30\",\"winnerCount\":3,\"metric\":\"GAMES\"}";
+
+        for (String email : List.of("member@hei.gg", "admin@hei.gg")) {
+            mockMvc
+                .perform(put("/api/groups/1/prize-events/5").header("X-USER-EMAIL", email)
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+            mockMvc
+                .perform(get("/api/groups/1/prize-events/5/entries").header("X-USER-EMAIL", email))
+                .andExpect(status().isForbidden());
+        }
+        verify(prizeEventService, never()).update(any(), any(), any(), any(), any());
+        verify(prizeEventService, never()).entries(any(), any());
+
+        mockMvc
+            .perform(put("/api/groups/1/prize-events/5").header("X-USER-EMAIL", "superadmin@hei.gg")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.title").value("11월"));
+        mockMvc
+            .perform(get("/api/groups/1/prize-events/5/entries").header("X-USER-EMAIL", "superadmin@hei.gg"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.entries[0].nickname").value("노바"))
+            .andExpect(jsonPath("$.entries[0].score").value(427));
+
+        when(prizeEventService.update(eq(1L), eq(6L), any(), any(), any()))
+            .thenThrow(new MatchConflictException("확정 전 이벤트만 수정할 수 있습니다."));
+        mockMvc
+            .perform(put("/api/groups/1/prize-events/6").header("X-USER-EMAIL", "superadmin@hei.gg")
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isConflict());
     }
 
     @Test

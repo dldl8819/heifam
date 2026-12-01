@@ -1046,6 +1046,7 @@
       "prizeEventConfirmed": "상품 이벤트 확정",
       "prizeEventCancelled": "상품 이벤트 취소",
       "prizeEventDeleted": "상품 이벤트 삭제",
+      "prizeEventUpdated": "상품 이벤트 수정",
       "prizeDrawSaved": "추첨 결과 저장",
       "prizeDrawDeleted": "추첨 기록 삭제",
       "captainDraftDeleted": "정기 감전 기록 삭제"
@@ -2222,6 +2223,9 @@
     "delete": "삭제",
     "deletePrompt": "취소한 '{title}' 이벤트를 목록에서 삭제할까요? 되돌릴 수 없습니다.",
     "confirmed": "'{title}' 당첨자를 확정했습니다.",
+    "edit": "수정",
+    "editLoadError": "이 이벤트에 입력한 순위를 불러오지 못했습니다.",
+    "updated": "'{title}' 이벤트를 수정했습니다.",
     "status": {
       "OPEN": "후보 확인 중",
       "CONFIRMED": "확정",
@@ -2246,7 +2250,11 @@
       "manualUnreadable": "숫자를 읽지 못한 줄: {lines}",
       "manualEmpty": "순위에 넣을 선수와 숫자를 입력해 주세요.",
       "rosterError": "선수 명단을 불러오지 못했습니다.",
-      "create": "이벤트 만들기"
+      "create": "이벤트 만들기",
+      "save": "수정 저장",
+      "close": "닫기",
+      "editLabel": "'{title}' 이벤트 수정",
+      "editNote": "당첨을 확정하기 전까지만 고칠 수 있습니다. 직접 입력 순위는 붙여 넣은 내용으로 모두 바뀌고, 당첨 선택은 바뀐 후보로 다시 시작합니다."
     },
     "table": {
       "pick": "당첨",

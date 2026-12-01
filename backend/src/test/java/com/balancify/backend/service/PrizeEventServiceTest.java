@@ -16,6 +16,7 @@ import com.balancify.backend.api.group.dto.LedgerExpenseEntryResponse;
 import com.balancify.backend.api.points.dto.PrizeCandidateResponse;
 import com.balancify.backend.api.points.dto.PrizeEventConfirmRequest;
 import com.balancify.backend.api.points.dto.PrizeEventCreateRequest;
+import com.balancify.backend.api.points.dto.PrizeEventEntryResponse;
 import com.balancify.backend.api.points.dto.PrizeEventResponse;
 import com.balancify.backend.api.points.dto.PrizeWinnerRequest;
 import com.balancify.backend.api.points.dto.PrizeWinnerResponse;
@@ -338,6 +339,141 @@ class PrizeEventServiceTest {
         assertThat(response.winners()).extracting(PrizeWinnerResponse::place, PrizeWinnerResponse::nickname, PrizeWinnerResponse::points)
             .containsExactly(tuple(1, "노바", 427));
         assertThat(response.unitLabel()).isEqualTo("채팅");
+    }
+
+    @Test
+    void editsAnOpenEventAndRecordsWhatChanged() {
+        PrizeEvent event = openEvent();
+        LocalDate novemberStart = LocalDate.of(2026, 11, 1);
+        LocalDate novemberEnd = LocalDate.of(2026, 11, 30);
+        when(matchParticipantRepository.countFinishedGamesByPlayerBetween(eq(1L), any(), any()))
+            .thenReturn(List.of(games(22L, 20)));
+        when(playerRepository.findAllById(List.of(22L))).thenReturn(List.of(player(22L, "민식")));
+
+        PrizeEventResponse response = service.update(1L, 5L, new PrizeEventCreateRequest(
+            " 11월 최다 출전 ", novemberStart, novemberEnd, 3, "GAMES", "무시", List.of(new PrizeEventEntryRequest(22L, 1L))
+        ), SUPER, "YOUR_USERNAME");
+
+        assertThat(event.getTitle()).isEqualTo("11월 최다 출전");
+        assertThat(event.getPeriodStart()).isEqualTo(novemberStart);
+        assertThat(event.getPeriodEnd()).isEqualTo(novemberEnd);
+        assertThat(event.getWinnerCount()).isEqualTo(3);
+        assertThat(event.getMetric()).isEqualTo(PrizeEventMetric.GAMES);
+        assertThat(event.getUnitLabel()).isNull();
+        assertThat(event.getStatus()).isEqualTo(PrizeEventStatus.OPEN);
+        verify(prizeEventRepository).save(event);
+        // Numbers entered by hand belong to a MANUAL event only.
+        verify(prizeEventEntryRepository, never()).save(any());
+        assertThat(response.title()).isEqualTo("11월 최다 출전");
+        assertThat(response.metric()).isEqualTo("GAMES");
+        assertThat(response.candidates()).extracting(PrizeCandidateResponse::playerId, PrizeCandidateResponse::points)
+            .containsExactly(tuple(22L, 20L));
+        ArgumentCaptor<String> details = ArgumentCaptor.forClass(String.class);
+        verify(operationAuditLogService).recordPrizeEvent(
+            eq(OperationAuditLogService.ACTION_PRIZE_EVENT_UPDATED), eq(SUPER), eq("YOUR_USERNAME"), eq(5L), eq(1L),
+            eq("11월 최다 출전"), details.capture()
+        );
+        assertThat(details.getValue())
+            .isEqualTo("before: 10월 이벤트, 2026-10-01~2026-10-31, winners=2, by=POINTS"
+                + " / after: 11월 최다 출전, 2026-11-01~2026-11-30, winners=3, by=GAMES");
+    }
+
+    @Test
+    void editsOnlyAnEventStillOpen() {
+        PrizeEvent event = openEvent();
+        PrizeEventCreateRequest edit = new PrizeEventCreateRequest("고친 이름", START, END, 2, null, null, null);
+
+        event.setStatus(PrizeEventStatus.CONFIRMED);
+        assertThatThrownBy(() -> service.update(1L, 5L, edit, SUPER, null)).isInstanceOf(MatchConflictException.class);
+        event.setStatus(PrizeEventStatus.CANCELLED);
+        assertThatThrownBy(() -> service.update(1L, 5L, edit, SUPER, null)).isInstanceOf(MatchConflictException.class);
+        when(prizeEventRepository.findForUpdate(6L, 1L)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.update(1L, 6L, edit, SUPER, null)).isInstanceOf(java.util.NoSuchElementException.class);
+
+        assertThat(event.getTitle()).isEqualTo("10월 이벤트");
+        verify(prizeEventRepository, never()).save(any());
+        verify(operationAuditLogService, never()).recordPrizeEvent(any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void refusesAnEditItCannotRunAndLeavesTheEventAsItWas() {
+        PrizeEvent event = openEvent();
+
+        assertThatThrownBy(() -> service.update(1L, 5L, new PrizeEventCreateRequest(" ", START, END, 2, null, null, null), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.update(1L, 5L, new PrizeEventCreateRequest("t", END, START, 2, null, null, null), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.update(1L, 5L, new PrizeEventCreateRequest("t", START, END, 21, null, null, null), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.update(1L, 5L, new PrizeEventCreateRequest("t", START, END, 2, "MANUAL", "채팅", List.of()), SUPER, null))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(event.getTitle()).isEqualTo("10월 이벤트");
+        assertThat(event.getWinnerCount()).isEqualTo(2);
+        assertThat(event.getMetric()).isEqualTo(PrizeEventMetric.POINTS);
+        verify(prizeEventRepository, never()).save(any());
+        verify(prizeEventEntryRepository, never()).deleteAllOfEvent(any());
+    }
+
+    @Test
+    void replacesAManualEventsNumbersOnEdit() {
+        PrizeEvent event = openEvent();
+        event.setMetric(PrizeEventMetric.MANUAL);
+        event.setUnitLabel("채팅");
+        when(playerRepository.findByGroup_IdAndIdIn(1L, List.of(22L, 23L)))
+            .thenReturn(List.of(player(22L, "노바"), player(23L, "민트")));
+
+        service.update(1L, 5L, new PrizeEventCreateRequest(
+            "10월 이벤트", START, END, 2, "MANUAL", " 메시지 ",
+            List.of(new PrizeEventEntryRequest(22L, 430L), new PrizeEventEntryRequest(23L, 360L))
+        ), SUPER, null);
+
+        assertThat(event.getUnitLabel()).isEqualTo("메시지");
+        // The old numbers go first, so a player entered again does not collide with their old row.
+        org.mockito.InOrder order = org.mockito.Mockito.inOrder(prizeEventEntryRepository);
+        order.verify(prizeEventEntryRepository).deleteAllOfEvent(5L);
+        ArgumentCaptor<PrizeEventEntry> saved = ArgumentCaptor.forClass(PrizeEventEntry.class);
+        order.verify(prizeEventEntryRepository, times(2)).save(saved.capture());
+        assertThat(saved.getAllValues()).extracting(PrizeEventEntry::getEventId, PrizeEventEntry::getPlayerId, PrizeEventEntry::getScore)
+            .containsExactly(tuple(5L, 22L, 430L), tuple(5L, 23L, 360L));
+        ArgumentCaptor<String> details = ArgumentCaptor.forClass(String.class);
+        verify(operationAuditLogService).recordPrizeEvent(
+            eq(OperationAuditLogService.ACTION_PRIZE_EVENT_UPDATED), any(), any(), any(), any(), any(), details.capture()
+        );
+        assertThat(details.getValue()).endsWith("by=MANUAL (메시지, entries=2)");
+    }
+
+    @Test
+    void movingAnEventOffManualDropsTheNumbersEnteredForIt() {
+        PrizeEvent event = openEvent();
+        event.setMetric(PrizeEventMetric.MANUAL);
+        event.setUnitLabel("채팅");
+
+        service.update(1L, 5L, new PrizeEventCreateRequest("10월 이벤트", START, END, 2, "POINTS", null, null), SUPER, null);
+
+        assertThat(event.getMetric()).isEqualTo(PrizeEventMetric.POINTS);
+        assertThat(event.getUnitLabel()).isNull();
+        verify(prizeEventEntryRepository).deleteAllOfEvent(5L);
+        verify(prizeEventEntryRepository, never()).save(any());
+    }
+
+    @Test
+    void listsAManualEventsNumbersForEditingLeavingOutPlayersWhoLeft() {
+        PrizeEvent event = openEvent();
+        event.setMetric(PrizeEventMetric.MANUAL);
+        when(prizeEventRepository.findById(5L)).thenReturn(Optional.of(event));
+        Player left = player(24L, "떠난");
+        left.setActive(false);
+        when(prizeEventEntryRepository.findByEventIdOrderByScoreDescPlayerIdAsc(5L))
+            .thenReturn(List.of(entry(22L, 427), entry(23L, 359), entry(24L, 300)));
+        when(playerRepository.findAllById(List.of(22L, 23L, 24L)))
+            .thenReturn(List.of(player(22L, "노바"), player(23L, "민트"), left));
+
+        assertThat(service.entries(1L, 5L).entries())
+            .extracting(PrizeEventEntryResponse::playerId, PrizeEventEntryResponse::nickname, PrizeEventEntryResponse::score)
+            .containsExactly(tuple(22L, "노바", 427L), tuple(23L, "민트", 359L));
+        // Another group's event is not found from this one.
+        assertThatThrownBy(() -> service.entries(2L, 5L)).isInstanceOf(java.util.NoSuchElementException.class);
     }
 
     private static PrizeEventEntry entry(Long playerId, long score) {
