@@ -1269,7 +1269,8 @@ export type PointRankingResponse = {
 
 export type TeamTournamentStatus = 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
 export type TournamentSeriesRound = 'SEMIFINAL' | 'FINAL' | 'THIRD_PLACE'
-export type TournamentSeriesFormat = 'BEST_OF_THREE' | 'MIXED_THREE'
+// RANDOM_THREE: a multi-balance 3:3 series only, three different games drawn when it starts.
+export type TournamentSeriesFormat = 'BEST_OF_THREE' | 'MIXED_THREE' | 'RANDOM_THREE'
 // PLAYED: result recorded. NEXT: its match waits for a result. UPCOMING: not set up yet.
 // SKIPPED: the series ended before it.
 export type TournamentGameStatus = 'PLAYED' | 'NEXT' | 'UPCOMING' | 'SKIPPED'

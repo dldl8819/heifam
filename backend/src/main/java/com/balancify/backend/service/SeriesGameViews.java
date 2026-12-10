@@ -21,6 +21,7 @@ final class SeriesGameViews {
     /**
      * Every planned game: a game set up as a match shows its recorded races (NEXT or PLAYED), a game
      * not set up yet shows the planned races (UPCOMING, or SKIPPED once the series is decided).
+     * With anyRaces (a random series) the planned races are handed out whatever the players can play.
      */
     static List<TournamentGameResponse> games(
         List<String> plannedCompositions,
@@ -28,6 +29,7 @@ final class SeriesGameViews {
         List<Long> homeIds,
         List<Long> awayIds,
         boolean decided,
+        boolean anyRaces,
         Map<Long, Map<Long, MatchParticipant>> participantsByGame,
         Map<Long, Player> players
     ) {
@@ -57,8 +59,8 @@ final class SeriesGameViews {
                 decided ? "SKIPPED" : "UPCOMING",
                 null,
                 null,
-                plannedPlayers(homeIds, composition, players),
-                plannedPlayers(awayIds, composition, players)
+                plannedPlayers(homeIds, composition, anyRaces, players),
+                plannedPlayers(awayIds, composition, anyRaces, players)
             ));
         }
         return responses;
@@ -93,12 +95,15 @@ final class SeriesGameViews {
     private static List<TournamentGamePlayerResponse> plannedPlayers(
         List<Long> memberIds,
         String composition,
+        boolean anyRaces,
         Map<Long, Player> players
     ) {
         List<String> capabilities = memberIds.stream()
             .map(id -> TournamentSeriesPlanner.capabilityOf(players.get(id) == null ? null : players.get(id).getRace()))
             .toList();
-        List<String> races = TournamentSeriesPlanner.assignRaces(capabilities, composition);
+        List<String> races = anyRaces
+            ? TournamentSeriesPlanner.assignAnyRaces(capabilities, composition)
+            : TournamentSeriesPlanner.assignRaces(capabilities, composition);
         List<TournamentGamePlayerResponse> planned = new ArrayList<>();
         for (int index = 0; index < memberIds.size(); index++) {
             planned.add(gamePlayer(players.get(memberIds.get(index)), races == null ? null : races.get(index)));

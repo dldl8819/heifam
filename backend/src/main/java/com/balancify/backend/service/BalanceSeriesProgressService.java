@@ -3,6 +3,7 @@ package com.balancify.backend.service;
 import com.balancify.backend.domain.BalanceSeries;
 import com.balancify.backend.domain.BalanceSeriesStatus;
 import com.balancify.backend.domain.Match;
+import com.balancify.backend.domain.MatchSeriesFormat;
 import com.balancify.backend.domain.Player;
 import com.balancify.backend.repository.BalanceSeriesRepository;
 import com.balancify.backend.repository.GroupRepository;
@@ -157,8 +158,12 @@ public class BalanceSeriesProgressService {
         List<String> awayCapabilities = capabilities(awayIds, players);
         String composition = series.plannedCompositions().get(gameNumber - 1);
         // A race edited after the series was planned can rule a composition out; play a shared one instead.
-        if (!TournamentSeriesPlanner.canPlay(homeCapabilities, composition)
-            || !TournamentSeriesPlanner.canPlay(awayCapabilities, composition)) {
+        // Random games are played as drawn whatever the players can play; the closest assignment
+        // hands out the races (GroupMatchAdminService), and the result can say who played what.
+        boolean anyRaces = series.getFormat() == MatchSeriesFormat.RANDOM_THREE;
+        if (!anyRaces
+            && (!TournamentSeriesPlanner.canPlay(homeCapabilities, composition)
+                || !TournamentSeriesPlanner.canPlay(awayCapabilities, composition))) {
             List<String> shared = TournamentSeriesPlanner.sharedCompositions(homeCapabilities, awayCapabilities);
             if (!shared.isEmpty()) {
                 composition = shared.getFirst();
@@ -172,7 +177,8 @@ public class BalanceSeriesProgressService {
             composition,
             series.getId(),
             gameNumber,
-            createdByEmail
+            createdByEmail,
+            anyRaces
         );
     }
 

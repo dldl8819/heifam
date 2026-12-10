@@ -9,9 +9,11 @@ import { Alert, AlertContent, AlertDescription, AlertIcon, AlertTitle } from '@/
 import {
   buildSeriesLineups,
   canChooseSeriesFormat,
+  chosenSeriesFormat,
   matchBalanceMetrics,
   offRaceAssignments,
   previewSeriesGames,
+  seriesFormatOptions,
 } from '@/lib/balance-series'
 import { copyTextWithFallback } from '@/lib/clipboard'
 import { formatMultiBalanceChatText, formatMultiBalanceMatchChatText } from '@/lib/multi-balance-chat'
@@ -263,7 +265,8 @@ export default function MultiBalancePage() {
   )
   const canStartSeries =
     result !== null &&
-    result.matches.every((match) => match.seriesPlan) &&
+    // A match without a plan can still play random games, once they are picked for it.
+    result.matches.every((match) => chosenSeriesFormat(match, seriesFormats) !== null) &&
     unassignedInSeries.length === 0 &&
     !startingSeries &&
     !seriesStarted
@@ -298,7 +301,7 @@ export default function MultiBalancePage() {
 
   const renderSeriesPlan = (match: MultiBalanceMatch, matchIndex: number) => {
     const plan = match.seriesPlan
-    const format = seriesFormats[match.matchNumber] ?? plan?.format ?? 'BEST_OF_THREE'
+    const format = chosenSeriesFormat(match, seriesFormats)
     const homeTeamNumber = matchIndex * 2 + 1
     const metrics = matchBalanceMetrics(match)
     return (
@@ -315,7 +318,7 @@ export default function MultiBalancePage() {
             })}
           </h4>
           <div className="flex flex-wrap items-center gap-2">
-            {plan && (
+            {format && (
               <span className="text-xs font-medium text-indigo-700 dark:text-indigo-300">
                 {t(`balanceSeries.formats.${format}`)}
               </span>
@@ -353,10 +356,10 @@ export default function MultiBalancePage() {
             )}
           </div>
         </div>
-        {plan && canChooseSeriesFormat(match) && (
+        {canChooseSeriesFormat(match) && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-slate-500 dark:text-slate-400">{t('balanceSeries.plan.formatChoice')}</span>
-            {(['MIXED_THREE', 'BEST_OF_THREE'] as const).map((option) => (
+            {seriesFormatOptions(match).map((option) => (
               <button
                 key={option}
                 type="button"
@@ -373,7 +376,9 @@ export default function MultiBalancePage() {
             ))}
           </div>
         )}
-        {plan ? (
+        {format === 'RANDOM_THREE' ? (
+          <p className="text-xs text-slate-600 dark:text-slate-300">{t('balanceSeries.plan.randomPreview')}</p>
+        ) : plan && format ? (
           <ol className="space-y-1 text-xs text-slate-700 dark:text-slate-200">
             {previewSeriesGames(match, format).map((game) => {
               const offRaces = offRaceAssignments(game, match.homeTeam, match.awayTeam)
@@ -399,7 +404,11 @@ export default function MultiBalancePage() {
             })}
           </ol>
         ) : (
-          <p className="text-xs text-amber-700 dark:text-amber-300">{t('balanceSeries.plan.unavailable')}</p>
+          <p className="text-xs text-amber-700 dark:text-amber-300">
+            {seriesFormatOptions(match).includes('RANDOM_THREE')
+              ? t('balanceSeries.plan.unavailableRandom')
+              : t('balanceSeries.plan.unavailable')}
+          </p>
         )}
       </article>
     )

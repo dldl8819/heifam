@@ -274,6 +274,7 @@ public class TeamTournamentService {
             series.getHomeTeam().getMemberPlayerIds(),
             series.getAwayTeam().getMemberPlayerIds(),
             series.getStatus() == MatchSeriesStatus.COMPLETED,
+            false,
             participantsByGame,
             players
         );

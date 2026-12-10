@@ -162,7 +162,7 @@ public class GroupMatchAdminService {
             null,
             raceComposition,
             DuplicateHandling.NONE,
-            new SeriesLink(seriesId, null, seriesGameNumber),
+            new SeriesLink(seriesId, null, seriesGameNumber, false),
             false,
             null,
             false
@@ -172,6 +172,8 @@ public class GroupMatchAdminService {
     /**
      * A game of a series started after a multi-balance. Like a tournament game it skips the
      * duplicate check: the same teams play up to three games in a row, each game number once.
+     * With anyRaces (a random series) a team that cannot field the composition still plays it:
+     * PlayerRacePolicy.assignClosest hands out the races, and the result can say who played what.
      */
     @Transactional
     public Match createBalanceSeriesGameMatch(
@@ -182,7 +184,8 @@ public class GroupMatchAdminService {
         String raceComposition,
         Long balanceSeriesId,
         int seriesGameNumber,
-        String createdByEmail
+        String createdByEmail,
+        boolean anyRaces
     ) {
         return createMatchInternal(
             groupId,
@@ -193,7 +196,7 @@ public class GroupMatchAdminService {
             null,
             raceComposition,
             DuplicateHandling.NONE,
-            new SeriesLink(null, balanceSeriesId, seriesGameNumber),
+            new SeriesLink(null, balanceSeriesId, seriesGameNumber, anyRaces),
             false,
             createdByEmail,
             false
@@ -311,7 +314,8 @@ public class GroupMatchAdminService {
             awayPlayerIds,
             playersById,
             normalizedRaceComposition,
-            normalizedSource == MatchSource.MANUAL
+            normalizedSource == MatchSource.MANUAL,
+            seriesLink != null && seriesLink.anyRaces()
         );
 
         MatchSignaturePolicy.Signature requestedSignature = MatchSignaturePolicy.fromPlayerIds(
@@ -448,7 +452,8 @@ public class GroupMatchAdminService {
         List<Long> awayPlayerIds,
         Map<Long, Player> playersById,
         String raceComposition,
-        boolean allowManualOverride
+        boolean allowManualOverride,
+        boolean anyRaces
     ) {
         if (raceComposition == null) {
             return MatchRaceAssignments.none(homePlayerIds.size(), awayPlayerIds.size());
@@ -461,10 +466,12 @@ public class GroupMatchAdminService {
             .map(playerId -> resolveCapability(playersById, playerId))
             .toList();
 
-        PlayerRacePolicy.TeamRaceAssignment homeAssignment =
-            PlayerRacePolicy.assignToComposition(homeCapabilities, raceComposition, allowManualOverride);
-        PlayerRacePolicy.TeamRaceAssignment awayAssignment =
-            PlayerRacePolicy.assignToComposition(awayCapabilities, raceComposition, allowManualOverride);
+        PlayerRacePolicy.TeamRaceAssignment homeAssignment = anyRaces
+            ? PlayerRacePolicy.assignClosest(homeCapabilities, raceComposition)
+            : PlayerRacePolicy.assignToComposition(homeCapabilities, raceComposition, allowManualOverride);
+        PlayerRacePolicy.TeamRaceAssignment awayAssignment = anyRaces
+            ? PlayerRacePolicy.assignClosest(awayCapabilities, raceComposition)
+            : PlayerRacePolicy.assignToComposition(awayCapabilities, raceComposition, allowManualOverride);
 
         if (homeAssignment == null || awayAssignment == null) {
             throw new IllegalArgumentException("선택한 종족 조합으로 매치를 구성할 수 없습니다");
@@ -543,6 +550,7 @@ public class GroupMatchAdminService {
     }
 
     // The series a game belongs to: a tournament series or a multi-balance series, and its game number.
-    private record SeriesLink(Long seriesId, Long balanceSeriesId, Integer gameNumber) {
+    // anyRaces: the composition is played whatever the players can play (a random multi-balance series).
+    private record SeriesLink(Long seriesId, Long balanceSeriesId, Integer gameNumber, boolean anyRaces) {
     }
 }
