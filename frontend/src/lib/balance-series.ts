@@ -12,6 +12,8 @@ import type {
 export const BALANCE_SERIES_POLL_MS = 15000
 
 const OFF_RACES = ['T', 'Z'] as const
+// Random games are drawn among PPP, PPT, PPZ and PTZ, so only 3:3 matches can play them.
+const RANDOM_SERIES_TEAM_SIZE = 3
 
 export type OffRaceAssignment = {
   race: (typeof OFF_RACES)[number]
@@ -43,15 +45,49 @@ export function buildSeriesLineups(
   return lineups.length > 0 ? lineups : null
 }
 
-/** Only teams that could mix get a choice: mix in Terran and Zerg, or keep to Protoss best of three. */
-export function canChooseSeriesFormat(match: MultiBalanceMatch): boolean {
-  return match.seriesPlan?.format === 'MIXED_THREE'
+/**
+ * The formats a match may play: teams that could mix choose between mixing and Protoss best of
+ * three, others play Protoss best of three, and any 3:3 match may draw its games at random
+ * whatever its players can play.
+ */
+export function seriesFormatOptions(match: MultiBalanceMatch): TournamentSeriesFormat[] {
+  const options: TournamentSeriesFormat[] =
+    match.seriesPlan?.format === 'MIXED_THREE'
+      ? ['MIXED_THREE', 'BEST_OF_THREE']
+      : match.seriesPlan
+        ? ['BEST_OF_THREE']
+        : []
+  return match.teamSize === RANDOM_SERIES_TEAM_SIZE ? [...options, 'RANDOM_THREE'] : options
 }
 
-/** The games a match would play in the chosen format; the backend plans the Protoss games the same way. */
+/**
+ * A choice is shown when there is more than one format, or when random games are the only way a
+ * match without a plan can play.
+ */
+export function canChooseSeriesFormat(match: MultiBalanceMatch): boolean {
+  const options = seriesFormatOptions(match)
+  return options.length > 1 || (!match.seriesPlan && options.length === 1)
+}
+
+/** The format a match plays: the one picked for it if it may play it, else its plan; null with neither. */
+export function chosenSeriesFormat(
+  match: MultiBalanceMatch,
+  formats: Record<number, TournamentSeriesFormat> = {},
+): TournamentSeriesFormat | null {
+  const picked = formats[match.matchNumber]
+  if (picked && seriesFormatOptions(match).includes(picked)) {
+    return picked
+  }
+  return match.seriesPlan?.format ?? null
+}
+
+/**
+ * The games a match would play in the chosen format; the backend plans the Protoss games the same
+ * way. Random games are drawn only when the series starts, so there is nothing to show before.
+ */
 export function previewSeriesGames(match: MultiBalanceMatch, format: TournamentSeriesFormat): MultiBalanceSeriesGame[] {
   const plan = match.seriesPlan
-  if (!plan) {
+  if (!plan || format === 'RANDOM_THREE') {
     return []
   }
   if (format === plan.format) {

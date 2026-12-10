@@ -145,6 +145,67 @@ public final class PlayerRacePolicy {
         return new TeamRaceAssignment(assignedRaces);
     }
 
+    /**
+     * The race each player takes for a composition whatever they can play: the usual assignment
+     * when the team can field it, otherwise the one that puts the most players on a race they can
+     * play, earlier players taking Protoss first. Null only when the composition does not fit the team.
+     */
+    public static TeamRaceAssignment assignClosest(List<String> capabilities, String raceComposition) {
+        if (capabilities == null || raceComposition == null || capabilities.size() != raceComposition.length()) {
+            return null;
+        }
+        TeamRaceAssignment assignment = assignToComposition(capabilities, raceComposition);
+        if (assignment != null) {
+            return assignment;
+        }
+
+        Map<String, Integer> remaining = new LinkedHashMap<>();
+        for (char slot : raceComposition.toCharArray()) {
+            String race = String.valueOf(slot);
+            if (!ASSIGNED_RACES.contains(race)) {
+                return null;
+            }
+            remaining.merge(race, 1, Integer::sum);
+        }
+        List<List<String>> playable = capabilities.stream()
+            .map(capability -> playableRaces(normalizeCapabilityOrDefault(capability, "P")))
+            .toList();
+        String[] best = new String[capabilities.size()];
+        closestAssignment(0, playable, remaining, new String[capabilities.size()], 0, best, new int[] {-1});
+        return new TeamRaceAssignment(List.of(best));
+    }
+
+    // Tries every way to hand out the remaining races, keeping the first with the most players on a race they play.
+    private static void closestAssignment(
+        int index,
+        List<List<String>> playable,
+        Map<String, Integer> remaining,
+        String[] current,
+        int fits,
+        String[] best,
+        int[] bestFits
+    ) {
+        if (index >= playable.size()) {
+            if (fits > bestFits[0]) {
+                bestFits[0] = fits;
+                System.arraycopy(current, 0, best, 0, current.length);
+            }
+            return;
+        }
+        for (String race : RACE_ORDER) {
+            int left = remaining.getOrDefault(race, 0);
+            if (left == 0) {
+                continue;
+            }
+            remaining.put(race, left - 1);
+            current[index] = race;
+            int fit = playable.get(index).contains(race) ? 1 : 0;
+            closestAssignment(index + 1, playable, remaining, current, fits + fit, best, bestFits);
+            remaining.put(race, left);
+        }
+        current[index] = null;
+    }
+
     private static boolean assignPlayer(
         int index,
         List<PlayerCapability> orderedPlayers,

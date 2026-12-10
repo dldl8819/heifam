@@ -15,6 +15,7 @@ import com.balancify.backend.repository.MatchParticipantRepository;
 import com.balancify.backend.repository.MatchRepository;
 import com.balancify.backend.repository.PlayerRepository;
 import com.balancify.backend.service.exception.MatchConflictException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
@@ -27,6 +28,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.random.RandomGenerator;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,7 +36,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Starts, shows and cancels the series played after a multi-balance: the two teams of a match
  * stay together for PPP, PPT and PPZ when both can field Terran or Zerg, otherwise for PPP best
- * of three (TournamentSeriesPlanner). BalanceSeriesProgressService moves each series along.
+ * of three (TournamentSeriesPlanner); a 3:3 match may instead play three games drawn at random
+ * out of PPP, PPT, PPZ and PTZ. BalanceSeriesProgressService moves each series along.
  */
 @Service
 public class BalanceSeriesService {
@@ -52,6 +55,7 @@ public class BalanceSeriesService {
     private final OperationAuditLogService operationAuditLogService;
     private final AccessControlService accessControlService;
     private final Clock clock;
+    private final RandomGenerator random;
 
     @Autowired
     public BalanceSeriesService(
@@ -73,7 +77,8 @@ public class BalanceSeriesService {
             balanceSeriesProgressService,
             operationAuditLogService,
             accessControlService,
-            Clock.systemUTC()
+            Clock.systemUTC(),
+            new SecureRandom()
         );
     }
 
@@ -86,7 +91,8 @@ public class BalanceSeriesService {
         BalanceSeriesProgressService balanceSeriesProgressService,
         OperationAuditLogService operationAuditLogService,
         AccessControlService accessControlService,
-        Clock clock
+        Clock clock,
+        RandomGenerator random
     ) {
         this.groupRepository = groupRepository;
         this.playerRepository = playerRepository;
@@ -97,6 +103,7 @@ public class BalanceSeriesService {
         this.operationAuditLogService = operationAuditLogService;
         this.accessControlService = accessControlService;
         this.clock = clock;
+        this.random = random;
     }
 
     /** One series per lineup; a player already in a running series cannot start another. */
@@ -138,11 +145,14 @@ public class BalanceSeriesService {
 
         for (int index = 0; index < normalized.size(); index++) {
             Lineup lineup = normalized.get(index);
-            TournamentSeriesPlanner.SeriesPlan plan = TournamentSeriesPlanner.plan(
-                capabilities(lineup.home(), players),
-                capabilities(lineup.away(), players),
-                lineup.format()
-            );
+            // Random games are drawn here, once, and stored with the series: what the players can play does not count.
+            TournamentSeriesPlanner.SeriesPlan plan = lineup.format() == MatchSeriesFormat.RANDOM_THREE
+                ? TournamentSeriesPlanner.randomPlan(lineup.home().size(), random)
+                : TournamentSeriesPlanner.plan(
+                    capabilities(lineup.home(), players),
+                    capabilities(lineup.away(), players),
+                    lineup.format()
+                );
             BalanceSeries series = new BalanceSeries();
             series.setGroupId(groupId);
             series.setTeamSize(lineup.home().size());
@@ -300,6 +310,7 @@ public class BalanceSeriesService {
                     series.homePlayerIds(),
                     series.awayPlayerIds(),
                     series.getStatus() != BalanceSeriesStatus.IN_PROGRESS,
+                    series.getFormat() == MatchSeriesFormat.RANDOM_THREE,
                     participantsByGame,
                     players
                 ),

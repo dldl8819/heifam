@@ -10,6 +10,33 @@ import org.junit.jupiter.api.Test;
 class TournamentSeriesPlannerTest {
 
     @Test
+    void drawsThreeDifferentRandomGamesOutOfTheFourThreeVersusThreeCompositions() {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.Random random = new java.util.Random(20261210L);
+        for (int draw = 0; draw < 200; draw++) {
+            TournamentSeriesPlanner.SeriesPlan plan = TournamentSeriesPlanner.randomPlan(3, random);
+
+            assertThat(plan.format()).isEqualTo(MatchSeriesFormat.RANDOM_THREE);
+            assertThat(plan.compositions()).hasSize(3).doesNotHaveDuplicates()
+                .allSatisfy(composition -> assertThat(composition).isIn("PPP", "PPT", "PPZ", "PTZ"));
+            seen.add(String.join(",", plan.compositions()));
+        }
+        // 4 x 3 x 2 orders; 200 draws meet every one of them.
+        assertThat(seen).hasSize(24);
+    }
+
+    @Test
+    void drawsRandomGamesForThreeVersusThreeOnly() {
+        assertThatThrownBy(() -> TournamentSeriesPlanner.randomPlan(2, new java.util.Random(1L)))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> TournamentSeriesPlanner.plan(
+            List.of("P", "P", "P"),
+            List.of("P", "P", "P"),
+            MatchSeriesFormat.RANDOM_THREE
+        )).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void playsBestOfThreePppWhenNeitherTeamCanTakeTerranOrZerg() {
         TournamentSeriesPlanner.SeriesPlan plan = TournamentSeriesPlanner.plan(
             List.of("P", "P", "P"),

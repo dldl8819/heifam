@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
@@ -40,6 +41,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
+import java.util.random.RandomGenerator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -87,6 +89,8 @@ class BalanceSeriesServiceTest {
     private final List<Match> storedGames = new ArrayList<>();
     private long nextSeriesId = 100;
     private long nextMatchId = 1000;
+    // The positions the next random draws take, in the order asked; 0 once used up.
+    private final List<Integer> draws = new ArrayList<>();
 
     @BeforeEach
     void setUp() {
@@ -107,7 +111,18 @@ class BalanceSeriesServiceTest {
             progress,
             operationAuditLogService,
             accessControlService,
-            Clock.fixed(Instant.parse("2026-10-04T12:00:00Z"), ZoneOffset.UTC)
+            Clock.fixed(Instant.parse("2026-10-04T12:00:00Z"), ZoneOffset.UTC),
+            new RandomGenerator() {
+                @Override
+                public long nextLong() {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public int nextInt(int bound) {
+                    return draws.isEmpty() ? 0 : draws.removeFirst();
+                }
+            }
         );
         Group group = new Group();
         group.setId(7L);
@@ -160,7 +175,7 @@ class BalanceSeriesServiceTest {
         doAnswer(invocation -> storedGames.remove(invocation.<Match>getArgument(0)))
             .when(matchRepository).delete(any(Match.class));
         when(matchParticipantRepository.findByMatchIdInWithPlayerAndMatch(anyList())).thenReturn(List.of());
-        when(groupMatchAdminService.createBalanceSeriesGameMatch(eq(7L), anyList(), anyList(), anyInt(), any(), any(), anyInt(), any()))
+        when(groupMatchAdminService.createBalanceSeriesGameMatch(eq(7L), anyList(), anyList(), anyInt(), any(), any(), anyInt(), any(), anyBoolean()))
             .thenAnswer(invocation -> {
                 Match game = new Match();
                 game.setId(nextMatchId++);
@@ -189,8 +204,8 @@ class BalanceSeriesServiceTest {
             .containsExactly(MatchSeriesFormat.BEST_OF_THREE, MatchSeriesFormat.MIXED_THREE);
         assertThat(storedSeries).extracting(BalanceSeries::getGameCompositions)
             .containsExactly("PPP,PPP,PPP", "PPP,PPT,PPZ");
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN);
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPP", 101L, 1, ADMIN);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPP", 101L, 1, ADMIN, false);
         verify(operationAuditLogService).recordBalanceSeriesStarted(ADMIN, "Ops", 7L, 2);
         assertThat(response.series()).hasSize(2);
         assertThat(storedSeries).extracting(BalanceSeries::getMatchNumber).containsExactly(1, 2);
@@ -337,7 +352,72 @@ class BalanceSeriesServiceTest {
 
         assertThat(series.getTeamSize()).isEqualTo(2);
         assertThat(series.getGameCompositions()).isEqualTo("PP,PT,PZ");
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PP", 100L, 1, ADMIN);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PP", 100L, 1, ADMIN, false);
+    }
+
+    @Test
+    void drawsThreeDifferentGamesAtRandomWhateverThePlayersCanPlay() {
+        List<Long> ids = addPlayers(1, "P", "P", "P", "P", "P", "P");
+        // Out of PPP, PPT, PPZ, PTZ: the fourth, then the first of PPP, PPT, PPZ, then the first of PPT, PPZ.
+        draws.addAll(List.of(3, 0, 0));
+
+        BalanceSeriesListResponse response = service.start(
+            7L,
+            List.of(new BalanceSeriesLineupRequest(ids.subList(0, 3), ids.subList(3, 6), "random_three")),
+            ADMIN,
+            null,
+            false
+        );
+
+        BalanceSeries series = storedSeries.getFirst();
+        assertThat(series.getFormat()).isEqualTo(MatchSeriesFormat.RANDOM_THREE);
+        assertThat(series.getGameCompositions()).isEqualTo("PTZ,PPP,PPT");
+        // Nobody here plays Terran or Zerg, and the game is still PTZ.
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PTZ", 100L, 1, ADMIN, true);
+        assertThat(response.series().getFirst().format()).isEqualTo("RANDOM_THREE");
+        assertThat(response.series().getFirst().games().get(2).raceComposition()).isEqualTo("PPT");
+        assertThat(response.series().getFirst().games().get(2).homePlayers())
+            .extracting(player -> player.assignedRace())
+            .containsExactly("P", "P", "T");
+    }
+
+    @Test
+    void playsRandomGamesAsDrawnAndStopsAtTwoWins() {
+        List<Long> ids = addPlayers(1, "P", "PZ", "P", "P", "P", "P");
+        draws.addAll(List.of(0, 2, 0));
+        service.start(
+            7L,
+            List.of(new BalanceSeriesLineupRequest(ids.subList(0, 3), ids.subList(3, 6), "RANDOM_THREE")),
+            ADMIN,
+            null,
+            false
+        );
+        BalanceSeries series = storedSeries.getFirst();
+        assertThat(series.getGameCompositions()).isEqualTo("PPP,PTZ,PPT");
+
+        playAndSync(series, 1, "HOME");
+        // Neither team can field PTZ: it is not turned into a game they share.
+        assertThat(game(series, 2).getRaceComposition()).isEqualTo("PTZ");
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PTZ", 100L, 2, ADMIN, true);
+        playAndSync(series, 2, "HOME");
+
+        assertThat(series.getStatus()).isEqualTo(BalanceSeriesStatus.COMPLETED);
+        assertThat(series.getWinnerTeam()).isEqualTo("HOME");
+        assertThat(game(series, 3)).isNull();
+    }
+
+    @Test
+    void drawsRandomGamesForThreeVersusThreeOnly() {
+        List<Long> ids = addPlayers(1, "PT", "PZ", "PTZ", "P");
+
+        assertThatThrownBy(() -> service.start(
+            7L,
+            List.of(new BalanceSeriesLineupRequest(ids.subList(0, 2), ids.subList(2, 4), "RANDOM_THREE")),
+            ADMIN,
+            null,
+            false
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("3:3");
+        assertThat(storedSeries).isEmpty();
     }
 
     @Test
@@ -440,7 +520,7 @@ class BalanceSeriesServiceTest {
             .isInstanceOf(MatchConflictException.class)
             .hasMessageContaining("배정 필요 선수(YOUR_USERNAME_15)");
         assertThat(storedSeries).isEmpty();
-        verify(groupMatchAdminService, never()).createBalanceSeriesGameMatch(any(), any(), any(), anyInt(), any(), any(), anyInt(), any());
+        verify(groupMatchAdminService, never()).createBalanceSeriesGameMatch(any(), any(), any(), anyInt(), any(), any(), anyInt(), any(), anyBoolean());
     }
 
     private BalanceSeriesLineupRequest lineup(int number, String... races) {

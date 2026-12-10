@@ -1,8 +1,10 @@
 package com.balancify.backend.service;
 
 import com.balancify.backend.domain.MatchSeriesFormat;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.random.RandomGenerator;
 
 /**
  * How two teams play a series, in a team tournament or after a multi-balance. When both teams can
@@ -10,11 +12,14 @@ import java.util.Map;
  * the all-Protoss game, the Terran game and the Zerg game with all three played, and a game the
  * teams cannot both field becomes the all-Protoss one. Otherwise it is the all-Protoss game, best
  * of three. Each team keeps its players for every game; who takes Terran or Zerg follows the
- * usual race assignment.
+ * usual race assignment. A multi-balance 3:3 series may instead draw its games at random
+ * ({@link #randomPlan}), whatever the players can play.
  */
 public final class TournamentSeriesPlanner {
 
     public static final int GAMES_PER_SERIES = 3;
+    // Random games are drawn among the four 3:3 compositions only.
+    private static final int RANDOM_TEAM_SIZE = 3;
 
     // Every composition per team size, in the order a stand-in is chosen.
     private static final Map<Integer, List<String>> COMPOSITIONS = Map.of(
@@ -56,6 +61,10 @@ public final class TournamentSeriesPlanner {
         List<String> awayCapabilities,
         MatchSeriesFormat requested
     ) {
+        if (requested == MatchSeriesFormat.RANDOM_THREE) {
+            // Drawn without looking at what the players can play: see randomPlan.
+            throw new IllegalArgumentException("무작위 종족전은 따로 정합니다.");
+        }
         SeriesPlan plan = plan(homeCapabilities, awayCapabilities);
         if (requested == null || requested == plan.format()) {
             return plan;
@@ -97,6 +106,28 @@ public final class TournamentSeriesPlanner {
     /** The race each player takes for a composition, in the players' order; null when the team cannot field it. */
     public static List<String> assignRaces(List<String> capabilities, String composition) {
         PlayerRacePolicy.TeamRaceAssignment assignment = PlayerRacePolicy.assignToComposition(capabilities, composition);
+        return assignment == null ? null : assignment.assignedRaces();
+    }
+
+    /**
+     * A multi-balance 3:3 series of three different games out of PPP, PPT, PPZ and PTZ in a random
+     * order, whatever the players can play; who takes Terran or Zerg is {@link #assignAnyRaces}.
+     */
+    public static SeriesPlan randomPlan(int teamSize, RandomGenerator random) {
+        if (teamSize != RANDOM_TEAM_SIZE) {
+            throw new IllegalArgumentException("무작위 종족전은 3:3 경기에서만 할 수 있습니다.");
+        }
+        List<String> pool = new ArrayList<>(COMPOSITIONS.get(RANDOM_TEAM_SIZE));
+        List<String> drawn = new ArrayList<>(GAMES_PER_SERIES);
+        for (int game = 0; game < GAMES_PER_SERIES; game++) {
+            drawn.add(pool.remove(random.nextInt(pool.size())));
+        }
+        return new SeriesPlan(MatchSeriesFormat.RANDOM_THREE, List.copyOf(drawn));
+    }
+
+    /** As {@link #assignRaces}, but a team that cannot field the composition still gets the closest assignment. */
+    public static List<String> assignAnyRaces(List<String> capabilities, String composition) {
+        PlayerRacePolicy.TeamRaceAssignment assignment = PlayerRacePolicy.assignClosest(capabilities, composition);
         return assignment == null ? null : assignment.assignedRaces();
     }
 

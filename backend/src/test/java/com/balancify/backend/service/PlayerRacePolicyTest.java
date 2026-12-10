@@ -40,6 +40,28 @@ class PlayerRacePolicyTest {
     }
 
     @Test
+    void closestAssignmentKeepsTheUsualOneWhenTheTeamCanFieldIt() {
+        PlayerRacePolicy.TeamRaceAssignment assignment = PlayerRacePolicy.assignClosest(
+            List.of("P", "PZ", "PT"),
+            "PTZ"
+        );
+
+        assertThat(assignment).isNotNull();
+        assertThat(assignment.assignedRaces()).containsExactly("P", "Z", "T");
+    }
+
+    @Test
+    void closestAssignmentPutsAsManyPlayersAsPossibleOnTheirRaces() {
+        assertThat(PlayerRacePolicy.assignClosest(List.of("P", "P", "P"), "PTZ").assignedRaces())
+            .containsExactly("P", "T", "Z");
+        assertThat(PlayerRacePolicy.assignClosest(List.of("P", "P", "PT"), "PTZ").assignedRaces())
+            .containsExactly("P", "Z", "T");
+        assertThat(PlayerRacePolicy.assignClosest(List.of("T", "P", "P"), "PPZ").assignedRaces())
+            .containsExactly("Z", "P", "P");
+        assertThat(PlayerRacePolicy.assignClosest(List.of("P", "P", "P"), "PP")).isNull();
+    }
+
+    @Test
     void usesCompositionSlotOrderForExplicitManualOverride() {
         PlayerRacePolicy.TeamRaceAssignment assignment = PlayerRacePolicy.assignToComposition(
             List.of("P", "P", "P"),

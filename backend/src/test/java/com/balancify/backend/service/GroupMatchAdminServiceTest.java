@@ -218,9 +218,38 @@ class GroupMatchAdminServiceTest {
         verify(matchRepository, never()).save(any(Match.class));
 
         groupMatchAdminService.createBalanceSeriesGameMatch(
-            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PPP", 80L, 2, "member@example.com"
+            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PPP", 80L, 2, "member@example.com", false
         );
         verify(matchRepository).save(any(Match.class));
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void setsUpARandomSeriesGameNobodyCanFieldWithTheClosestRaces() {
+        Group group = new Group();
+        group.setId(1L);
+        when(groupRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(group));
+        when(playerRepository.findByGroup_IdAndIdIn(1L, List.of(1L, 2L, 3L, 4L, 5L, 6L))).thenReturn(List.of(
+            player(1L, group), player(2L, group), player(3L, group),
+            player(4L, group), player(5L, group, "PT"), player(6L, group)
+        ));
+        when(matchRepository.save(any(Match.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        // An ordinary series game still needs players for its races.
+        assertThatThrownBy(() -> groupMatchAdminService.createBalanceSeriesGameMatch(
+            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PTZ", 80L, 1, "member@example.com", false
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        Match game = groupMatchAdminService.createBalanceSeriesGameMatch(
+            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PTZ", 80L, 1, "member@example.com", true
+        );
+
+        assertThat(game.getRaceComposition()).isEqualTo("PTZ");
+        ArgumentCaptor<List<MatchParticipant>> saved = ArgumentCaptor.forClass(List.class);
+        verify(matchParticipantRepository).saveAll(saved.capture());
+        // Home has only Protoss players; away's Terran player takes Terran.
+        assertThat(saved.getValue()).extracting(MatchParticipant::getAssignedRace)
+            .containsExactly("P", "T", "Z", "P", "T", "Z");
     }
 
     @Test
