@@ -67,7 +67,8 @@ export function AppShell({ children }: AppShellProps) {
         >
           {t('a11y.skipToContent')}
         </a>
-        <header className="sticky top-0 z-30 border-b border-slate-700 bg-slate-900/95 text-white backdrop-blur-sm">
+        {/* data-site-header: what revealBelowSiteHeader measures to keep content out from under it. */}
+        <header data-site-header className="sticky top-0 z-30 border-b border-slate-700 bg-slate-900/95 text-white backdrop-blur-sm">
           <div className="mx-auto flex max-w-(--breakpoint-2xl) flex-col gap-3 px-4 py-4 sm:px-6">
             {/* One row at every width: on a narrow phone the name and tagline give way (the tagline
                 wraps) so the buttons stay on the right. The row is also what the notification panel

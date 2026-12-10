@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAdminAuth } from '@/lib/admin-auth'
 import { apiClient } from '@/lib/api'
 import { BalanceModeSwitch } from '@/components/balance-mode-switch'
@@ -22,6 +22,7 @@ import { formatPercent } from '@/lib/percent'
 import { t } from '@/lib/i18n'
 import { useMmrVisibility } from '@/lib/mmr-visibility'
 import { recallPageState, rememberPageState } from '@/lib/page-memory'
+import { revealBelowSiteHeader } from '@/lib/reveal-below-header'
 import {
   buildMultiBalanceRequestPayload,
   DEFAULT_MULTI_BALANCE_MODE,
@@ -140,7 +141,7 @@ export default function MultiBalancePage() {
   const [seriesStarted, setSeriesStarted] = useState<boolean>(recalled?.seriesStarted ?? false)
   const [seriesError, setSeriesError] = useState<string | null>(null)
   const [seriesRefreshSignal, setSeriesRefreshSignal] = useState<number>(0)
-  // The format picked per match number; a match left out plays its plan.
+  // The format picked per match number; a match left out plays random games when 3:3, else its plan.
   const [seriesFormats, setSeriesFormats] = useState<Record<number, TournamentSeriesFormat>>(
     () => recalled?.seriesFormats ?? {},
   )
@@ -156,6 +157,12 @@ export default function MultiBalancePage() {
   // What was copied last: the whole result, or one match by its number.
   const [copied, setCopied] = useState<'all' | number | null>(null)
   const [copyFailed, setCopyFailed] = useState<boolean>(false)
+  const resultRef = useRef<HTMLElement>(null)
+  // Set when 팀 편성 생성 gets its result, so only a new result is scrolled to, not one recalled.
+  const revealResultRef = useRef<boolean>(false)
+  const seriesBoardRef = useRef<HTMLDivElement>(null)
+  // Set when series start, to bring 진행 중인 시리즈 into view.
+  const revealSeriesBoardRef = useRef<boolean>(false)
   const clearResult = () => {
     setSubmitError(null)
     setResult(null)
@@ -221,6 +228,7 @@ export default function MultiBalancePage() {
         // Each match plays a series whose games set the races, so no single composition is asked for.
         buildMultiBalanceRequestPayload(TEMP_GROUP_ID, selectedIds, balanceMode, null)
       )
+      revealResultRef.current = true
       setResult(response)
     } catch (error) {
       if (error instanceof Error && error.message.trim().length > 0) {
@@ -232,6 +240,22 @@ export default function MultiBalancePage() {
       setSubmitting(false)
     }
   }
+
+  useEffect(() => {
+    if (!result || !revealResultRef.current || !resultRef.current) {
+      return
+    }
+    revealResultRef.current = false
+    revealBelowSiteHeader(resultRef.current)
+  }, [result])
+
+  useEffect(() => {
+    if (!revealSeriesBoardRef.current || !seriesBoardRef.current) {
+      return
+    }
+    revealSeriesBoardRef.current = false
+    revealBelowSiteHeader(seriesBoardRef.current)
+  }, [seriesRefreshSignal])
 
   useEffect(() => {
     if (copied === null) {
@@ -266,7 +290,7 @@ export default function MultiBalancePage() {
   )
   const canStartSeries =
     result !== null &&
-    // A match without a plan can still play random games, once they are picked for it.
+    // A 3:3 match without a plan plays random games; a 2:2 one cannot start.
     result.matches.every((match) => chosenSeriesFormat(match, seriesFormats) !== null) &&
     unassignedInSeries.length === 0 &&
     !startingSeries &&
@@ -288,6 +312,7 @@ export default function MultiBalancePage() {
     try {
       await apiClient.startBalanceSeries(TEMP_GROUP_ID, seriesLineups)
       setSeriesStarted(true)
+      revealSeriesBoardRef.current = true
       setSeriesRefreshSignal((previous) => previous + 1)
     } catch (error) {
       setSeriesError(
@@ -405,11 +430,7 @@ export default function MultiBalancePage() {
             })}
           </ol>
         ) : (
-          <p className="text-xs text-amber-700 dark:text-amber-300">
-            {seriesFormatOptions(match).includes('RANDOM_THREE')
-              ? t('balanceSeries.plan.unavailableRandom')
-              : t('balanceSeries.plan.unavailable')}
-          </p>
+          <p className="text-xs text-amber-700 dark:text-amber-300">{t('balanceSeries.plan.unavailable')}</p>
         )}
       </article>
     )
@@ -510,7 +531,7 @@ export default function MultiBalancePage() {
       </div>
 
       {result && (
-        <section className="space-y-4">
+        <section ref={resultRef} tabIndex={-1} className="space-y-4 outline-hidden">
           <div className="flex flex-wrap items-center justify-end gap-2">
             {copyFailed && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{t('balance.copy.failed')}</p>}
             <button
@@ -637,7 +658,9 @@ export default function MultiBalancePage() {
         </section>
       )}
 
-      <BalanceSeriesBoard groupId={TEMP_GROUP_ID} refreshSignal={seriesRefreshSignal} />
+      <div ref={seriesBoardRef} tabIndex={-1} className="outline-hidden">
+        <BalanceSeriesBoard groupId={TEMP_GROUP_ID} refreshSignal={seriesRefreshSignal} />
+      </div>
     </section>
   )
 }
