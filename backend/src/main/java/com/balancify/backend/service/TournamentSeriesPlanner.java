@@ -2,6 +2,7 @@ package com.balancify.backend.service;
 
 import com.balancify.backend.domain.MatchSeriesFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.random.RandomGenerator;
@@ -110,9 +111,10 @@ public final class TournamentSeriesPlanner {
     }
 
     /**
-     * A multi-balance 3:3 series whatever the players can play: two of PPT, PPZ and PTZ drawn at
-     * random and played in that order (PPT, PPZ, PTZ), with PPP as game 1 or game 2, also at
-     * random, never game 3. Who takes Terran or Zerg is {@link #assignAnyRaces}.
+     * A multi-balance 3:3 series whatever the players can play: PPP as game 1 or game 2, never
+     * game 3, and two of PPT, PPZ and PTZ in the other two games, which two and in which order
+     * drawn at random as well. Twelve series in all, each as likely. Who takes Terran or Zerg is
+     * {@link #assignAnyRaces}.
      */
     public static SeriesPlan randomPlan(int teamSize, RandomGenerator random) {
         if (teamSize != RANDOM_TEAM_SIZE) {
@@ -120,9 +122,12 @@ public final class TournamentSeriesPlanner {
         }
         List<String> compositions = COMPOSITIONS.get(RANDOM_TEAM_SIZE);
         String allProtoss = compositions.getFirst();
-        // The others keep their order; one of them is left out.
+        // One of the others is left out, and the two left are played either way round.
         List<String> drawn = new ArrayList<>(compositions.subList(1, compositions.size()));
         drawn.remove(random.nextInt(drawn.size()));
+        if (random.nextInt(2) == 1) {
+            Collections.swap(drawn, 0, 1);
+        }
         // PPP goes before the first of them or between the two.
         drawn.add(random.nextInt(2), allProtoss);
         return new SeriesPlan(MatchSeriesFormat.RANDOM_THREE, List.copyOf(drawn));

@@ -10,10 +10,10 @@ import org.junit.jupiter.api.Test;
 class TournamentSeriesPlannerTest {
 
     @Test
-    void drawsTwoRandomGamesInOrderWithPppFirstOrSecond() {
+    void drawsTwoRandomGamesInAnyOrderWithPppFirstOrSecond() {
         java.util.Set<String> seen = new java.util.HashSet<>();
         java.util.Random random = new java.util.Random(20261210L);
-        for (int draw = 0; draw < 200; draw++) {
+        for (int draw = 0; draw < 400; draw++) {
             TournamentSeriesPlanner.SeriesPlan plan = TournamentSeriesPlanner.randomPlan(3, random);
 
             assertThat(plan.format()).isEqualTo(MatchSeriesFormat.RANDOM_THREE);
@@ -21,19 +21,29 @@ class TournamentSeriesPlannerTest {
             assertThat(plan.compositions().get(2)).isNotEqualTo("PPP");
             seen.add(String.join(",", plan.compositions()));
         }
-        // Two of PPT, PPZ and PTZ in that order, PPP as game 1 or game 2, never game 3.
+        // Two of PPT, PPZ and PTZ either way round, PPP as game 1 or game 2, never game 3.
         assertThat(seen).containsExactlyInAnyOrder(
-            "PPP,PPT,PPZ", "PPT,PPP,PPZ",
-            "PPP,PPT,PTZ", "PPT,PPP,PTZ",
-            "PPP,PPZ,PTZ", "PPZ,PPP,PTZ"
+            "PPP,PPT,PPZ", "PPT,PPP,PPZ", "PPP,PPZ,PPT", "PPZ,PPP,PPT",
+            "PPP,PPT,PTZ", "PPT,PPP,PTZ", "PPP,PTZ,PPT", "PTZ,PPP,PPT",
+            "PPP,PPZ,PTZ", "PPZ,PPP,PTZ", "PPP,PTZ,PPZ", "PTZ,PPP,PPZ"
         );
     }
 
     @Test
-    void putsPppWhereTheSecondDrawSays() {
-        // First draw: which of PPT, PPZ and PTZ is left out; second: where PPP goes (0 or 1).
-        java.util.Iterator<Integer> answers = List.of(0, 1).iterator();
-        java.util.random.RandomGenerator random = new java.util.random.RandomGenerator() {
+    void playsTheGamesWhereTheDrawsSay() {
+        // First draw: which of PPT, PPZ and PTZ is left out; second: whether the two left swap
+        // (1) or not (0); third: where PPP goes (0 or 1).
+        assertThat(TournamentSeriesPlanner.randomPlan(3, answering(0, 0, 1)).compositions())
+            .containsExactly("PPZ", "PPP", "PTZ");
+        assertThat(TournamentSeriesPlanner.randomPlan(3, answering(0, 1, 1)).compositions())
+            .containsExactly("PTZ", "PPP", "PPZ");
+        assertThat(TournamentSeriesPlanner.randomPlan(3, answering(2, 1, 0)).compositions())
+            .containsExactly("PPP", "PPZ", "PPT");
+    }
+
+    private static java.util.random.RandomGenerator answering(Integer... draws) {
+        java.util.Iterator<Integer> answers = List.of(draws).iterator();
+        return new java.util.random.RandomGenerator() {
             @Override
             public long nextLong() {
                 throw new UnsupportedOperationException();
@@ -41,12 +51,11 @@ class TournamentSeriesPlannerTest {
 
             @Override
             public int nextInt(int bound) {
-                return answers.next();
+                int answer = answers.next();
+                assertThat(answer).isBetween(0, bound - 1);
+                return answer;
             }
         };
-
-        assertThat(TournamentSeriesPlanner.randomPlan(3, random).compositions())
-            .containsExactly("PPZ", "PPP", "PTZ");
     }
 
     @Test

@@ -360,8 +360,9 @@ class BalanceSeriesServiceTest {
     @Test
     void drawsTwoGamesAndPppWhateverThePlayersCanPlay() {
         List<Long> ids = addPlayers(1, "P", "P", "P", "P", "P", "P");
-        // Of PPT, PPZ and PTZ the first is left out, and PPP is game 1.
+        // Of PPT, PPZ and PTZ the first is left out, the two left swap, and PPP is game 1.
         draws.add(0);
+        draws.add(1);
         draws.add(0);
 
         BalanceSeriesListResponse response = service.start(
@@ -374,12 +375,12 @@ class BalanceSeriesServiceTest {
 
         BalanceSeries series = storedSeries.getFirst();
         assertThat(series.getFormat()).isEqualTo(MatchSeriesFormat.RANDOM_THREE);
-        assertThat(series.getGameCompositions()).isEqualTo("PPP,PPZ,PTZ");
+        assertThat(series.getGameCompositions()).isEqualTo("PPP,PTZ,PPZ");
         verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, true);
         assertThat(response.series().getFirst().format()).isEqualTo("RANDOM_THREE");
-        // Nobody here plays Terran or Zerg, and the planned game is still PTZ.
-        assertThat(response.series().getFirst().games().get(2).raceComposition()).isEqualTo("PTZ");
-        assertThat(response.series().getFirst().games().get(2).homePlayers())
+        // Nobody here plays Terran or Zerg, and the planned game 2 is still PTZ.
+        assertThat(response.series().getFirst().games().get(1).raceComposition()).isEqualTo("PTZ");
+        assertThat(response.series().getFirst().games().get(1).homePlayers())
             .extracting(player -> player.assignedRace())
             .containsExactly("P", "T", "Z");
     }
@@ -387,8 +388,9 @@ class BalanceSeriesServiceTest {
     @Test
     void playsRandomGamesAsDrawnUntilATeamHasTwoWins() {
         List<Long> ids = addPlayers(1, "P", "PZ", "P", "P", "P", "P");
-        // PPZ is left out, and PPP is game 2.
+        // PPZ is left out, the two left keep their places, and PPP is game 2.
         draws.add(1);
+        draws.add(0);
         draws.add(1);
         service.start(
             7L,
