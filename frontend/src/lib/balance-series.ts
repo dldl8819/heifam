@@ -21,8 +21,8 @@ export type OffRaceAssignment = {
 }
 
 /**
- * One lineup per match of a multi-balance result, with the format chosen for it (by match number);
- * null when a player has no id to start a series with.
+ * One lineup per match of a multi-balance result, with the format it plays (see chosenSeriesFormat;
+ * formats are the ones picked, by match number); null when a player has no id to start a series with.
  */
 export function buildSeriesLineups(
   matches: MultiBalanceMatch[],
@@ -35,7 +35,7 @@ export function buildSeriesLineups(
     if ([...homePlayerIds, ...awayPlayerIds].some((id) => typeof id !== 'number' || !Number.isFinite(id))) {
       return null
     }
-    const format = formats[match.matchNumber]
+    const format = chosenSeriesFormat(match, formats)
     lineups.push({
       homePlayerIds: homePlayerIds as number[],
       awayPlayerIds: awayPlayerIds as number[],
@@ -46,9 +46,9 @@ export function buildSeriesLineups(
 }
 
 /**
- * The formats a match may play: teams that could mix choose between mixing and Protoss best of
- * three, others play Protoss best of three, and any 3:3 match may draw its games at random
- * whatever its players can play.
+ * The formats a match may play, the one it starts on first: any 3:3 match may draw its games at
+ * random whatever its players can play, teams that could mix may mix or play Protoss best of three,
+ * others play Protoss best of three.
  */
 export function seriesFormatOptions(match: MultiBalanceMatch): TournamentSeriesFormat[] {
   const options: TournamentSeriesFormat[] =
@@ -57,19 +57,18 @@ export function seriesFormatOptions(match: MultiBalanceMatch): TournamentSeriesF
       : match.seriesPlan
         ? ['BEST_OF_THREE']
         : []
-  return match.teamSize === RANDOM_SERIES_TEAM_SIZE ? [...options, 'RANDOM_THREE'] : options
+  return isRandomSeriesSize(match) ? ['RANDOM_THREE', ...options] : options
+}
+
+/** A choice is shown when a match has more than one format to choose from. */
+export function canChooseSeriesFormat(match: MultiBalanceMatch): boolean {
+  return seriesFormatOptions(match).length > 1
 }
 
 /**
- * A choice is shown when there is more than one format, or when random games are the only way a
- * match without a plan can play.
+ * The format a match plays: the one picked for it if it may play it; else random games for a 3:3
+ * match and its plan for a 2:2 one; null for a 2:2 match without a plan.
  */
-export function canChooseSeriesFormat(match: MultiBalanceMatch): boolean {
-  const options = seriesFormatOptions(match)
-  return options.length > 1 || (!match.seriesPlan && options.length === 1)
-}
-
-/** The format a match plays: the one picked for it if it may play it, else its plan; null with neither. */
 export function chosenSeriesFormat(
   match: MultiBalanceMatch,
   formats: Record<number, TournamentSeriesFormat> = {},
@@ -78,7 +77,14 @@ export function chosenSeriesFormat(
   if (picked && seriesFormatOptions(match).includes(picked)) {
     return picked
   }
+  if (isRandomSeriesSize(match)) {
+    return 'RANDOM_THREE'
+  }
   return match.seriesPlan?.format ?? null
+}
+
+function isRandomSeriesSize(match: MultiBalanceMatch): boolean {
+  return match.teamSize === RANDOM_SERIES_TEAM_SIZE
 }
 
 /**

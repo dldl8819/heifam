@@ -47,18 +47,18 @@ function series(seriesId: number, status: BalanceSeries['status']): BalanceSerie
 }
 
 describe('buildSeriesLineups', () => {
-  it('keeps each match as one lineup', () => {
-    expect(buildSeriesLineups([match([1, 2, 3], [4, 5, 6]), match([7, 8, 9], [10, 11, 12])])).toEqual([
-      { homePlayerIds: [1, 2, 3], awayPlayerIds: [4, 5, 6] },
-      { homePlayerIds: [7, 8, 9], awayPlayerIds: [10, 11, 12] },
+  it('keeps each match as one lineup, a 3:3 one on random games unless another format is picked', () => {
+    const twoVersusTwo: MultiBalanceMatch = { ...match([7, 8], [9, 10]), matchNumber: 2, matchType: '2v2', teamSize: 2 }
+    expect(buildSeriesLineups([match([1, 2, 3], [4, 5, 6]), twoVersusTwo])).toEqual([
+      { homePlayerIds: [1, 2, 3], awayPlayerIds: [4, 5, 6], format: 'RANDOM_THREE' },
+      { homePlayerIds: [7, 8], awayPlayerIds: [9, 10] },
     ])
   })
 
-  it('passes on the format chosen for a match', () => {
-    const second = { ...match([7, 8, 9], [10, 11, 12]), matchNumber: 2 }
-    expect(buildSeriesLineups([match([1, 2, 3], [4, 5, 6]), second], { 2: 'BEST_OF_THREE' })).toEqual([
-      { homePlayerIds: [1, 2, 3], awayPlayerIds: [4, 5, 6] },
-      { homePlayerIds: [7, 8, 9], awayPlayerIds: [10, 11, 12], format: 'BEST_OF_THREE' },
+  it('passes on the format picked for a match', () => {
+    const planned: MultiBalanceMatch = { ...match([1, 2, 3], [4, 5, 6]), seriesPlan: { format: 'BEST_OF_THREE', games: [] } }
+    expect(buildSeriesLineups([planned], { 1: 'BEST_OF_THREE' })).toEqual([
+      { homePlayerIds: [1, 2, 3], awayPlayerIds: [4, 5, 6], format: 'BEST_OF_THREE' },
     ])
   })
 
@@ -132,30 +132,34 @@ describe('series format choice', () => {
     },
   }
 
-  it('offers random games to every 3:3 match and mixing only to teams that could mix', () => {
-    expect(seriesFormatOptions(mixed)).toEqual(['MIXED_THREE', 'BEST_OF_THREE', 'RANDOM_THREE'])
-    expect(seriesFormatOptions(protossOnly)).toEqual(['BEST_OF_THREE', 'RANDOM_THREE'])
+  it('offers random games first to every 3:3 match and mixing only to teams that could mix', () => {
+    expect(seriesFormatOptions(mixed)).toEqual(['RANDOM_THREE', 'MIXED_THREE', 'BEST_OF_THREE'])
+    expect(seriesFormatOptions(protossOnly)).toEqual(['RANDOM_THREE', 'BEST_OF_THREE'])
     expect(seriesFormatOptions(twoVersusTwo)).toEqual(['BEST_OF_THREE'])
     expect(canChooseSeriesFormat(mixed)).toBe(true)
     expect(canChooseSeriesFormat(protossOnly)).toBe(true)
     expect(canChooseSeriesFormat(twoVersusTwo)).toBe(false)
   })
 
-  it('lets a 3:3 match without a plan play random games once they are picked', () => {
+  it('starts every 3:3 match on random games, one without a plan with nothing else to choose', () => {
     const planless = match([1, 2, 3], [4, 5, 6])
+    expect(chosenSeriesFormat(mixed)).toBe('RANDOM_THREE')
+    expect(chosenSeriesFormat(protossOnly)).toBe('RANDOM_THREE')
     expect(seriesFormatOptions(planless)).toEqual(['RANDOM_THREE'])
-    expect(canChooseSeriesFormat(planless)).toBe(true)
-    expect(chosenSeriesFormat(planless)).toBeNull()
-    expect(chosenSeriesFormat(planless, { 1: 'RANDOM_THREE' })).toBe('RANDOM_THREE')
+    expect(canChooseSeriesFormat(planless)).toBe(false)
+    expect(chosenSeriesFormat(planless)).toBe('RANDOM_THREE')
+    // 2:2 has no random games: its plan, or nothing to play without one.
+    expect(chosenSeriesFormat(twoVersusTwo)).toBe('BEST_OF_THREE')
+    expect(chosenSeriesFormat({ ...twoVersusTwo, seriesPlan: null })).toBeNull()
     expect(canChooseSeriesFormat({ ...twoVersusTwo, seriesPlan: null })).toBe(false)
   })
 
   it('plays the format picked for a match only when the match may play it', () => {
-    expect(chosenSeriesFormat(mixed)).toBe('MIXED_THREE')
-    expect(chosenSeriesFormat(mixed, { 1: 'RANDOM_THREE' })).toBe('RANDOM_THREE')
-    expect(chosenSeriesFormat(mixed, { 2: 'BEST_OF_THREE' })).toBe('MIXED_THREE')
+    expect(chosenSeriesFormat(mixed, { 1: 'MIXED_THREE' })).toBe('MIXED_THREE')
+    expect(chosenSeriesFormat(mixed, { 1: 'BEST_OF_THREE' })).toBe('BEST_OF_THREE')
+    expect(chosenSeriesFormat(mixed, { 2: 'BEST_OF_THREE' })).toBe('RANDOM_THREE')
     expect(chosenSeriesFormat(twoVersusTwo, { 1: 'RANDOM_THREE' })).toBe('BEST_OF_THREE')
-    expect(chosenSeriesFormat(protossOnly, { 1: 'MIXED_THREE' })).toBe('BEST_OF_THREE')
+    expect(chosenSeriesFormat(protossOnly, { 1: 'MIXED_THREE' })).toBe('RANDOM_THREE')
   })
 
   it('previews no games for random ones, which are drawn when the series starts', () => {
