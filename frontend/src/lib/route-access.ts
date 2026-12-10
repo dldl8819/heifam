@@ -16,8 +16,9 @@ type RouteRequirement = 'public' | 'member' | 'admin' | 'super_admin' | 'disable
 const AUTH_PATH_PREFIX = '/auth'
 const DISABLED_PATHS = ['/dashboard']
 const PUBLIC_PATHS = ['/', '/ads', '/results', '/privacy', '/terms']
-// /balance covers /balance/multi as well. /captain-draft: members run the regular draft too; a
-// result already in is changed only by admins and match result editors (held to by the backend).
+// /balance covers /balance/single (and the old /balance/multi) as well. /captain-draft: members
+// run the regular draft too; a result already in is changed only by admins and match result
+// editors (held to by the backend).
 // /events: the prize events, which admins start and super admins confirm (held to by the backend);
 // /points/events only sends an old link there.
 const MEMBER_PATHS = [

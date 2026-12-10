@@ -65,12 +65,11 @@ describe('navigation items', () => {
     }
   })
 
-  it('puts the matches under one menu: balance, multi-balance, the regular draft and the draws for members, tournaments for admins too', () => {
-    expect(menu(getVisibleNavItems(MEMBER), '/matches')).toEqual(['/balance', '/balance/multi', '/captain-draft', '/draws'])
+  it('puts the matches under one menu: balance (multi-balance first), the regular draft and the draws for members, tournaments for admins too', () => {
+    expect(menu(getVisibleNavItems(MEMBER), '/matches')).toEqual(['/balance', '/captain-draft', '/draws'])
     for (const context of [ADMIN, SUPER_ADMIN]) {
       expect(menu(getVisibleNavItems(context), '/matches')).toEqual([
         '/balance',
-        '/balance/multi',
         '/tournaments',
         '/captain-draft',
         '/draws',
@@ -140,9 +139,11 @@ describe('findActiveNavHref', () => {
   })
 
   it('picks the longer of two links a page is under', () => {
-    expect(findActiveNavHref('/balance/multi', items)).toBe('/balance/multi')
-    expect(findActiveNavHref('/balance', items)).toBe('/balance')
+    expect(findActiveNavHref('/points/ranking', items)).toBe('/points/ranking')
     expect(findActiveNavHref('/points', items)).toBe('/points')
+    // A single game is the balance page's other mode, under the same link.
+    expect(findActiveNavHref('/balance/single', items)).toBe('/balance')
+    expect(findActiveNavHref('/balance', items)).toBe('/balance')
   })
 
   it('falls back to the menu for a page under it that no link covers', () => {
@@ -183,7 +184,8 @@ describe('pageNameFor', () => {
   it('names a page by the link it is under, whoever reads it', () => {
     expect(pageNameFor('/players')).toBe('선수 관리')
     expect(pageNameFor('/players/import')).toBe('선수 관리')
-    expect(pageNameFor('/balance/multi')).toBe('다중 밸런스')
+    expect(pageNameFor('/balance')).toBe('밸런스 매치')
+    expect(pageNameFor('/balance/single')).toBe('밸런스 매치')
     expect(pageNameFor('/notices/12')).toBe('공지사항')
     // An admin's page has its name too: the names are in the menus anyway.
     expect(pageNameFor('/admin/audit')).toBe('운영 로그')
