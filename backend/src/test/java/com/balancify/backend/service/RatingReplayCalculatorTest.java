@@ -138,6 +138,45 @@ class RatingReplayCalculatorTest {
     }
 
     @Test
+    void replayLeavesAnUnratedSeriesGameAloneAndRatesTheDecidingOneAsUsual() {
+        RatingReplayCalculator calculator = new RatingReplayCalculator(36, 800, 300, 900, 0.6, 0.7);
+        Group group = new Group();
+        group.setId(1L);
+        List<Player> players = List.of(
+            player(1L, group, "H1", 1200),
+            player(2L, group, "H2", 1100),
+            player(3L, group, "H3", 1000),
+            player(4L, group, "A1", 1150),
+            player(5L, group, "A2", 1050),
+            player(6L, group, "A3", 950)
+        );
+        Match first = match(301L, "AWAY", OffsetDateTime.parse("2026-05-02T10:00:00Z"));
+        Match deciding = match(302L, "HOME", OffsetDateTime.parse("2026-05-02T10:20:00Z"));
+        Map<Long, List<MatchParticipant>> both = new LinkedHashMap<>();
+        Map<Long, List<MatchParticipant>> decidingOnly = new LinkedHashMap<>();
+        for (Match game : List.of(first, deciding)) {
+            List<MatchParticipant> participants = new java.util.ArrayList<>();
+            for (int index = 0; index < players.size(); index++) {
+                participants.add(participant(game.getId() * 10 + index, game, players.get(index), index < 3 ? "HOME" : "AWAY"));
+            }
+            both.put(game.getId(), participants);
+            if (game == deciding) {
+                decidingOnly.put(game.getId(), participants);
+            }
+        }
+
+        RatingReplayPlan plan = calculator.calculate(players, List.of(first, deciding), both, java.util.Set.of(301L));
+        RatingReplayPlan reference = calculator.calculate(players, List.of(deciding), decidingOnly);
+
+        assertThat(plan.participants())
+            .filteredOn(result -> result.matchId().equals(301L))
+            .hasSize(6)
+            .allSatisfy(result -> assertThat(result.delta()).isZero());
+        assertThat(finalMmrByPlayerId(plan)).isEqualTo(finalMmrByPlayerId(reference));
+        assertThat(finalMmrByPlayerId(plan).get(1L)).isGreaterThan(1200);
+    }
+
+    @Test
     void replayLeavesMmrUnchangedForTwoVsTwoMatch() {
         RatingReplayCalculator calculator = new RatingReplayCalculator(36, 800, 300, 900, 0.6, 0.7);
         Group group = new Group();

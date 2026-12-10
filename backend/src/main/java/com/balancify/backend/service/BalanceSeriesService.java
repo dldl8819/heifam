@@ -163,6 +163,8 @@ public class BalanceSeriesService {
             series.setPlayerIds(playerIds);
             series.setFormat(plan.format());
             series.setGameCompositions(String.join(",", plan.compositions()));
+            // Only the game that decides the series moves ratings (BalanceSeriesRatingPolicy).
+            series.setMmrBySeries(true);
             balanceSeriesProgressService.open(balanceSeriesRepository.save(series), actorEmail);
         }
 

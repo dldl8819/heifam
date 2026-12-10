@@ -284,6 +284,53 @@ class MatchResultServiceTest {
         verify(matchRepository, never()).findRecentResultsOfSamePlayers(any(), any(), any(), any());
     }
 
+    @Test
+    void movesRatingsOnlyWithTheSeriesGameThatDecidesItsSeries() {
+        Match match = new Match();
+        match.setId(1L);
+        match.setStatus(MatchStatus.CONFIRMED);
+        match.setBalanceSeriesId(5L);
+        match.setSeriesGameNumber(2);
+        List<MatchParticipant> participants = buildParticipants(match);
+        when(matchRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(match));
+        when(matchParticipantRepository.findByMatchIdWithPlayerAndMatch(1L)).thenReturn(participants);
+        when(matchParticipantRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(playerRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(mmrHistoryRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(matchRepository.save(any(Match.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        // After HOME took game 1: AWAY levels the series, HOME takes it 2-0.
+        when(balanceSeriesProgressService.ratesGame(match, "AWAY")).thenReturn(false);
+        when(balanceSeriesProgressService.ratesGame(match, "HOME")).thenReturn(true);
+
+        MatchResultResponse levelled = matchResultService.processMatchResult(
+            1L, new MatchResultRequest("AWAY"), "member@example.com", "Member"
+        );
+
+        // Recorded with its winner, ratings left where they were.
+        assertThat(match.getWinningTeam()).isEqualTo("AWAY");
+        assertThat(levelled.participants()).extracting(MatchResultParticipantResponse::mmrDelta).containsOnly(0);
+        assertThat(participants).extracting(participant -> participant.getPlayer().getMmr())
+            .containsExactly(1200, 1100, 1000, 1000, 950, 900);
+
+        // Corrected to HOME, the game decides the series and moves ratings by one game's usual amount.
+        MatchResultResponse decided = matchResultService.processMatchResult(
+            1L, new MatchResultRequest("HOME"), "admin@example.com", "Admin", true
+        );
+        double homeExpected = 1.0 / (1.0 + Math.pow(10.0, (950.0 - 1100.0) / 800.0));
+        int homeDelta = (int) Math.round(DEFAULT_BASE_K_FACTOR * (1.0 - homeExpected));
+        int awayDelta = (int) Math.round(DEFAULT_BASE_K_FACTOR * (0.0 - (1.0 - homeExpected)));
+        assertThat(decided.participants()).extracting(MatchResultParticipantResponse::mmrDelta)
+            .containsExactly(homeDelta, homeDelta, homeDelta, awayDelta, awayDelta, awayDelta);
+        assertThat(participants).extracting(participant -> participant.getPlayer().getMmr())
+            .containsExactly(1200 + homeDelta, 1100 + homeDelta, 1000 + homeDelta, 1000 + awayDelta, 950 + awayDelta, 900 + awayDelta);
+
+        // Back to AWAY: level again, and the change is taken back.
+        matchResultService.processMatchResult(1L, new MatchResultRequest("AWAY"), "admin@example.com", "Admin", true);
+        assertThat(participants).extracting(participant -> participant.getPlayer().getMmr())
+            .containsExactly(1200, 1100, 1000, 1000, 950, 900);
+        assertThat(participants).extracting(MatchParticipant::getMmrDelta).containsOnly(0);
+    }
+
     private Match recordedMatch(Long id, String teamSignature) {
         Match recorded = new Match();
         recorded.setId(id);

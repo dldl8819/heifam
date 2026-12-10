@@ -75,6 +75,28 @@ public class BalanceSeriesProgressService {
         requireNoLaterResult(series, match);
     }
 
+    /**
+     * Whether a series game's result, with this winner, moves ratings (BalanceSeriesRatingPolicy):
+     * in a series that moves them once, only the game that decides it does. Called after
+     * {@link #checkResultChange}, which holds the series.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean ratesGame(Match match, String winnerTeam) {
+        if (match == null || match.getBalanceSeriesId() == null) {
+            return true;
+        }
+        BalanceSeries series = balanceSeriesRepository.findById(match.getBalanceSeriesId()).orElse(null);
+        if (series == null || !series.isMmrBySeries()) {
+            return true;
+        }
+        return BalanceSeriesRatingPolicy.ratesGame(
+            series,
+            matchRepository.findByBalanceSeriesIdOrderBySeriesGameNumberAsc(series.getId()),
+            match,
+            winnerTeam
+        );
+    }
+
     /** Recounts the series of a recorded, corrected or deleted game and sets up its next game. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void sync(Long balanceSeriesId) {

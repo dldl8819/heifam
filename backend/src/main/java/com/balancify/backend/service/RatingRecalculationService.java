@@ -2,18 +2,23 @@ package com.balancify.backend.service;
 
 import com.balancify.backend.api.admin.dto.RatingRecalculationRequest;
 import com.balancify.backend.api.admin.dto.RatingRecalculationResponse;
+import com.balancify.backend.domain.BalanceSeries;
 import com.balancify.backend.domain.Match;
 import com.balancify.backend.domain.MatchParticipant;
 import com.balancify.backend.domain.Player;
+import com.balancify.backend.repository.BalanceSeriesRepository;
 import com.balancify.backend.repository.MatchParticipantRepository;
 import com.balancify.backend.repository.MatchRepository;
 import com.balancify.backend.repository.PlayerRepository;
 import com.balancify.backend.service.exception.MatchConflictException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +32,7 @@ public class RatingRecalculationService {
     private final MatchParticipantRepository matchParticipantRepository;
     private final RatingReplayCalculator ratingReplayCalculator;
     private final RatingRecalculationWriteService ratingRecalculationWriteService;
+    private final BalanceSeriesRepository balanceSeriesRepository;
     private final AtomicBoolean recalculationRunning = new AtomicBoolean(false);
 
     public RatingRecalculationService(
@@ -34,13 +40,15 @@ public class RatingRecalculationService {
         MatchRepository matchRepository,
         MatchParticipantRepository matchParticipantRepository,
         RatingReplayCalculator ratingReplayCalculator,
-        RatingRecalculationWriteService ratingRecalculationWriteService
+        RatingRecalculationWriteService ratingRecalculationWriteService,
+        BalanceSeriesRepository balanceSeriesRepository
     ) {
         this.playerRepository = playerRepository;
         this.matchRepository = matchRepository;
         this.matchParticipantRepository = matchParticipantRepository;
         this.ratingReplayCalculator = ratingReplayCalculator;
         this.ratingRecalculationWriteService = ratingRecalculationWriteService;
+        this.balanceSeriesRepository = balanceSeriesRepository;
     }
 
     public RatingRecalculationResponse recalculate(RatingRecalculationRequest request) {
@@ -57,7 +65,12 @@ public class RatingRecalculationService {
             List<Player> players = loadPlayers();
             List<Match> matches = loadMatches();
             Map<Long, List<MatchParticipant>> participantsByMatchId = loadParticipantsByMatchId(matches);
-            RatingReplayPlan plan = ratingReplayCalculator.calculate(players, matches, participantsByMatchId);
+            RatingReplayPlan plan = ratingReplayCalculator.calculate(
+                players,
+                matches,
+                participantsByMatchId,
+                loadUnratedSeriesGameIds(matches)
+            );
 
             if (!dryRun) {
                 ratingRecalculationWriteService.apply(plan);
@@ -85,6 +98,22 @@ public class RatingRecalculationService {
     @Transactional(readOnly = true)
     protected List<Match> loadMatches() {
         return matchRepository.findByWinningTeamIsNotNullOrderByPlayedAtAscIdAsc();
+    }
+
+    /** Games of multi-balance series that move ratings once and do not decide their series. */
+    @Transactional(readOnly = true)
+    protected Set<Long> loadUnratedSeriesGameIds(List<Match> matches) {
+        Map<Long, List<Match>> gamesBySeries = matches.stream()
+            .filter(match -> match.getBalanceSeriesId() != null)
+            .collect(Collectors.groupingBy(Match::getBalanceSeriesId));
+        if (gamesBySeries.isEmpty()) {
+            return Set.of();
+        }
+        Set<Long> unrated = new HashSet<>();
+        for (BalanceSeries series : balanceSeriesRepository.findAllById(gamesBySeries.keySet())) {
+            unrated.addAll(BalanceSeriesRatingPolicy.unratedGameIds(series, gamesBySeries.get(series.getId())));
+        }
+        return unrated;
     }
 
     @Transactional(readOnly = true)
