@@ -10,17 +10,43 @@ import org.junit.jupiter.api.Test;
 class TournamentSeriesPlannerTest {
 
     @Test
-    void drawsTwoRandomGamesAfterPppAndPlaysThemInOrder() {
+    void drawsTwoRandomGamesInOrderWithPppFirstOrSecond() {
         java.util.Set<String> seen = new java.util.HashSet<>();
         java.util.Random random = new java.util.Random(20261210L);
-        for (int draw = 0; draw < 100; draw++) {
+        for (int draw = 0; draw < 200; draw++) {
             TournamentSeriesPlanner.SeriesPlan plan = TournamentSeriesPlanner.randomPlan(3, random);
 
             assertThat(plan.format()).isEqualTo(MatchSeriesFormat.RANDOM_THREE);
+            assertThat(plan.compositions()).hasSize(3).doesNotHaveDuplicates();
+            assertThat(plan.compositions().get(2)).isNotEqualTo("PPP");
             seen.add(String.join(",", plan.compositions()));
         }
-        // PPP first every time, then two of PPT, PPZ and PTZ in that order.
-        assertThat(seen).containsExactlyInAnyOrder("PPP,PPT,PPZ", "PPP,PPT,PTZ", "PPP,PPZ,PTZ");
+        // Two of PPT, PPZ and PTZ in that order, PPP as game 1 or game 2, never game 3.
+        assertThat(seen).containsExactlyInAnyOrder(
+            "PPP,PPT,PPZ", "PPT,PPP,PPZ",
+            "PPP,PPT,PTZ", "PPT,PPP,PTZ",
+            "PPP,PPZ,PTZ", "PPZ,PPP,PTZ"
+        );
+    }
+
+    @Test
+    void putsPppWhereTheSecondDrawSays() {
+        // First draw: which of PPT, PPZ and PTZ is left out; second: where PPP goes (0 or 1).
+        java.util.Iterator<Integer> answers = List.of(0, 1).iterator();
+        java.util.random.RandomGenerator random = new java.util.random.RandomGenerator() {
+            @Override
+            public long nextLong() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public int nextInt(int bound) {
+                return answers.next();
+            }
+        };
+
+        assertThat(TournamentSeriesPlanner.randomPlan(3, random).compositions())
+            .containsExactly("PPZ", "PPP", "PTZ");
     }
 
     @Test
