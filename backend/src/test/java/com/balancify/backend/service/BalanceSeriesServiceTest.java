@@ -204,6 +204,8 @@ class BalanceSeriesServiceTest {
             .containsExactly(MatchSeriesFormat.BEST_OF_THREE, MatchSeriesFormat.MIXED_THREE);
         assertThat(storedSeries).extracting(BalanceSeries::getGameCompositions)
             .containsExactly("PPP,PPP,PPP", "PPP,PPT,PPZ");
+        // Series started now move ratings once, with the game that decides them.
+        assertThat(storedSeries).extracting(BalanceSeries::isMmrBySeries).containsOnly(true);
         verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, false);
         verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPP", 101L, 1, ADMIN, false);
         verify(operationAuditLogService).recordBalanceSeriesStarted(ADMIN, "Ops", 7L, 2);
@@ -410,6 +412,33 @@ class BalanceSeriesServiceTest {
         assertThat(series.getStatus()).isEqualTo(BalanceSeriesStatus.COMPLETED);
         assertThat(series.getWinnerTeam()).isEqualTo("HOME");
         assertThat(series.getHomeWins()).isEqualTo(2);
+    }
+
+    @Test
+    void movesRatingsOnlyWithTheGameThatDecidesTheSeries() {
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
+        BalanceSeries series = storedSeries.getFirst();
+        when(balanceSeriesRepository.findById(series.getId())).thenReturn(Optional.of(series));
+
+        assertThat(progress.ratesGame(game(series, 1), "HOME")).isFalse();
+        playAndSync(series, 1, "HOME");
+        // 1-1 leaves ratings alone; 2-0 moves them.
+        assertThat(progress.ratesGame(game(series, 2), "AWAY")).isFalse();
+        assertThat(progress.ratesGame(game(series, 2), "HOME")).isTrue();
+        playAndSync(series, 2, "AWAY");
+        // After 1-1, game 3 decides the series whoever wins it.
+        assertThat(progress.ratesGame(game(series, 3), "AWAY")).isTrue();
+        assertThat(progress.ratesGame(game(series, 3), "HOME")).isTrue();
+    }
+
+    @Test
+    void movesRatingsWithEveryGameOfASeriesStartedBeforeTheChange() {
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
+        BalanceSeries series = storedSeries.getFirst();
+        series.setMmrBySeries(false);
+        when(balanceSeriesRepository.findById(series.getId())).thenReturn(Optional.of(series));
+
+        assertThat(progress.ratesGame(game(series, 1), "HOME")).isTrue();
     }
 
     @Test

@@ -52,6 +52,16 @@ class RatingReplayCalculator {
         List<Match> matches,
         Map<Long, List<MatchParticipant>> participantsByMatchId
     ) {
+        return calculate(players, matches, participantsByMatchId, Set.of());
+    }
+
+    /** As above; the unrated matches (series games that do not decide their series) keep ratings as they are. */
+    RatingReplayPlan calculate(
+        List<Player> players,
+        List<Match> matches,
+        Map<Long, List<MatchParticipant>> participantsByMatchId,
+        Set<Long> unratedMatchIds
+    ) {
         Map<Long, Integer> earliestRecordedBefore = resolveEarliestRecordedBefore(matches, participantsByMatchId);
         Map<Long, PlayerState> states = initializeStates(players, earliestRecordedBefore);
 
@@ -82,6 +92,8 @@ class RatingReplayCalculator {
 
             int teamSize = resolveRequiredTeamSize(match, participants);
             boolean ratingAffecting = RankedMatchPolicy.affectsRating(teamSize);
+            // A series game that does not decide its series is replayed with no change (BalanceSeriesRatingPolicy).
+            boolean movesRatings = ratingAffecting && !unratedMatchIds.contains(match.getId());
             List<MatchParticipant> homeParticipants = participants.stream()
                 .filter(participant -> TEAM_HOME.equals(normalizeTeam(participant.getTeam())))
                 .toList();
@@ -119,7 +131,7 @@ class RatingReplayCalculator {
                 double actual = winnerTeam.equals(normalizeTeam(participant.getTeam())) ? 1.0 : 0.0;
 
                 int beforeMmr = state.currentMmr();
-                int rawDelta = ratingAffecting
+                int rawDelta = movesRatings
                     ? (int) Math.round(effectiveKFactor * (actual - expected))
                     : 0;
                 int afterMmr = beforeMmr + rawDelta;

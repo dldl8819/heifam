@@ -66,6 +66,11 @@ public class BalanceSeries {
     @Column(name = "winner_team", length = 10)
     private String winnerTeam;
 
+    // Series started since V88: only the game that decides the series moves ratings
+    // (BalanceSeriesRatingPolicy). Older series move them with every game.
+    @Column(name = "mmr_by_series", nullable = false)
+    private boolean mmrBySeries;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt = OffsetDateTime.now();
 
@@ -171,6 +176,14 @@ public class BalanceSeries {
 
     public void setWinnerTeam(String winnerTeam) {
         this.winnerTeam = winnerTeam;
+    }
+
+    public boolean isMmrBySeries() {
+        return mmrBySeries;
+    }
+
+    public void setMmrBySeries(boolean mmrBySeries) {
+        this.mmrBySeries = mmrBySeries;
     }
 
     public OffsetDateTime getCreatedAt() {
