@@ -21,7 +21,7 @@ const SIGNED_IN_PAGES = [
   '/players',
   '/ranking',
   '/balance',
-  '/balance/multi',
+  '/balance/single',
   '/tournaments',
   '/captain-draft',
   '/draws',

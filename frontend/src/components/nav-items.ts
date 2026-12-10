@@ -11,7 +11,8 @@ type NavVisibilityContext = {
 /**
  * The matches: setting one up, the regular draft and the draws (pinball and cannon) for members,
  * and the tournaments for admins. Prizes are drawn mostly among the players of a regular draft, so
- * the draws sit with the matches.
+ * the draws sit with the matches. The balance page opens on multi-balance; a single game
+ * (/balance/single) is a switch on that page, not a link of its own.
  * Its links share no path; "/matches" only names the menu.
  */
 function matchesMenu(isAdmin: boolean): NavItem {
@@ -20,7 +21,6 @@ function matchesMenu(isAdmin: boolean): NavItem {
     href: '/matches',
     children: [
       { label: t('nav.balance'), href: '/balance' },
-      { label: t('nav.multiBalance'), href: '/balance/multi' },
       ...(isAdmin ? [{ label: t('nav.tournaments'), href: '/tournaments' }] : []),
       { label: t('nav.captainDraft'), href: '/captain-draft' },
       // Members read the records of prize draws there; admins also run the draws.
@@ -119,7 +119,7 @@ function isUnder(pathname: string, href: string): boolean {
 
 /**
  * The href of the one item the page belongs to: of all the links the page is under, the longest,
- * so /balance/multi lights "multi balance" and not "balance" too. Links inside a menu count; the
+ * so /points/ranking lights "point ranking" and not "my points" too. Links inside a menu count; the
  * menu itself counts for a page under its path that none of its links covers.
  */
 export function findActiveNavHref(pathname: string, items: NavItem[]): string | undefined {

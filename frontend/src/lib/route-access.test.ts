@@ -134,11 +134,11 @@ describe('route access', () => {
     })
   })
 
-  it('opens multi-balance, points and predictions to members but not to visitors', () => {
+  it('opens both balance modes, points and predictions to members but not to visitors', () => {
     const member = { isLoggedIn: true, canAccess: true, isAdmin: false, isSuperAdmin: false }
     const pending = { ...member, canAccess: false }
 
-    for (const path of ['/balance/multi', '/points', '/predictions']) {
+    for (const path of ['/balance', '/balance/single', '/balance/multi', '/points', '/predictions']) {
       expect(getRouteAccessDecision(path, member)).toEqual({
         allowed: true,
         redirectTo: null,

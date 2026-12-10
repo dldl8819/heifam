@@ -44,7 +44,6 @@
     "matches": "매치",
     "captainDraft": "정기 감전",
     "cannonDraw": "대포 뽑기",
-    "multiBalance": "다중 밸런스",
     "events": "이벤트",
     "auditLogs": "운영 로그",
     "admin": "관리자",
@@ -1412,6 +1411,11 @@
   "balance": {
     "title": "밸런스",
     "description": "선택한 인원으로 가장 차이가 적은 팀 조합을 자동 계산합니다.",
+    "modes": {
+      "label": "밸런스 방식",
+      "multi": "다중",
+      "single": "단판"
+    },
     "loadError": "선수 목록을 불러오지 못했습니다. 백엔드 상태를 확인해 주세요.",
     "mode": {
       "title": "밸런스 방식 선택",
