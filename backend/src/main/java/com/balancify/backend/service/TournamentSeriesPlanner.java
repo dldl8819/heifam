@@ -110,18 +110,21 @@ public final class TournamentSeriesPlanner {
     }
 
     /**
-     * A multi-balance 3:3 series whatever the players can play: PPP first, then two of PPT, PPZ
-     * and PTZ drawn at random, played in that order (PPT, PPZ, PTZ). Who takes Terran or Zerg is
-     * {@link #assignAnyRaces}.
+     * A multi-balance 3:3 series whatever the players can play: two of PPT, PPZ and PTZ drawn at
+     * random and played in that order (PPT, PPZ, PTZ), with PPP as game 1 or game 2, also at
+     * random, never game 3. Who takes Terran or Zerg is {@link #assignAnyRaces}.
      */
     public static SeriesPlan randomPlan(int teamSize, RandomGenerator random) {
         if (teamSize != RANDOM_TEAM_SIZE) {
             throw new IllegalArgumentException("무작위 종족전은 3:3 경기에서만 할 수 있습니다.");
         }
         List<String> compositions = COMPOSITIONS.get(RANDOM_TEAM_SIZE);
-        // The rest keep their order; one of them is left out.
-        List<String> drawn = new ArrayList<>(compositions);
-        drawn.remove(1 + random.nextInt(compositions.size() - 1));
+        String allProtoss = compositions.getFirst();
+        // The others keep their order; one of them is left out.
+        List<String> drawn = new ArrayList<>(compositions.subList(1, compositions.size()));
+        drawn.remove(random.nextInt(drawn.size()));
+        // PPP goes before the first of them or between the two.
+        drawn.add(random.nextInt(2), allProtoss);
         return new SeriesPlan(MatchSeriesFormat.RANDOM_THREE, List.copyOf(drawn));
     }
 

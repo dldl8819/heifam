@@ -356,9 +356,10 @@ class BalanceSeriesServiceTest {
     }
 
     @Test
-    void drawsTwoGamesAfterPppWhateverThePlayersCanPlay() {
+    void drawsTwoGamesAndPppWhateverThePlayersCanPlay() {
         List<Long> ids = addPlayers(1, "P", "P", "P", "P", "P", "P");
-        // Of PPT, PPZ and PTZ the first is left out.
+        // Of PPT, PPZ and PTZ the first is left out, and PPP is game 1.
+        draws.add(0);
         draws.add(0);
 
         BalanceSeriesListResponse response = service.start(
@@ -384,7 +385,8 @@ class BalanceSeriesServiceTest {
     @Test
     void playsRandomGamesAsDrawnUntilATeamHasTwoWins() {
         List<Long> ids = addPlayers(1, "P", "PZ", "P", "P", "P", "P");
-        // PPZ is left out.
+        // PPZ is left out, and PPP is game 2.
+        draws.add(1);
         draws.add(1);
         service.start(
             7L,
@@ -394,12 +396,13 @@ class BalanceSeriesServiceTest {
             false
         );
         BalanceSeries series = storedSeries.getFirst();
-        assertThat(series.getGameCompositions()).isEqualTo("PPP,PPT,PTZ");
+        assertThat(series.getGameCompositions()).isEqualTo("PPT,PPP,PTZ");
+        // Neither team can field PPT or PTZ: they are not turned into a game they share.
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPT", 100L, 1, ADMIN, true);
 
         playAndSync(series, 1, "HOME");
-        // Neither team can field PPT or PTZ: they are not turned into a game they share.
-        assertThat(game(series, 2).getRaceComposition()).isEqualTo("PPT");
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPT", 100L, 2, ADMIN, true);
+        assertThat(game(series, 2).getRaceComposition()).isEqualTo("PPP");
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 2, ADMIN, true);
         playAndSync(series, 2, "AWAY");
         assertThat(game(series, 3).getRaceComposition()).isEqualTo("PTZ");
         playAndSync(series, 3, "HOME");
