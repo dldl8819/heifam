@@ -36,8 +36,8 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Starts, shows and cancels the series played after a multi-balance: the two teams of a match
  * stay together for PPP, PPT and PPZ when both can field Terran or Zerg, otherwise for PPP best
- * of three (TournamentSeriesPlanner); a 3:3 match may instead play three games drawn at random
- * out of PPP, PPT, PPZ and PTZ. BalanceSeriesProgressService moves each series along.
+ * of three (TournamentSeriesPlanner); a 3:3 match may instead play PPP and two games drawn at
+ * random out of PPT, PPZ and PTZ. BalanceSeriesProgressService moves each series along.
  */
 @Service
 public class BalanceSeriesService {
