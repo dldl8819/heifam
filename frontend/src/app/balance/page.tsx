@@ -418,14 +418,6 @@ export default function MultiBalancePage() {
   return (
     <section className="space-y-6">
       <BalanceModeSwitch current="multi" />
-      <header className="space-y-1 rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-xs dark:border-slate-700 dark:bg-slate-900">
-        <h2 className="text-2xl font-semibold tracking-tight">{t('multiBalance.title')}</h2>
-        <p className="text-sm text-slate-600 dark:text-slate-300">{t('multiBalance.description')}</p>
-        <p className="text-xs text-slate-500 dark:text-slate-400">{t('multiBalance.helper.defaultPriority')}</p>
-        <p className="text-xs text-slate-500 dark:text-slate-400">{t('multiBalance.helper.addTwoVsTwo')}</p>
-        <p className="text-xs text-slate-500 dark:text-slate-400">{t('multiBalance.helper.waiting')}</p>
-        <p className="text-xs text-slate-500 dark:text-slate-400">{t('multiBalance.helper.series')}</p>
-      </header>
 
       {playersError && (
         <Alert variant="destructive" appearance="light">
