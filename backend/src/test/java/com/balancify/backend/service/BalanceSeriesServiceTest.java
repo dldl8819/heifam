@@ -89,7 +89,7 @@ class BalanceSeriesServiceTest {
     private final List<Match> storedGames = new ArrayList<>();
     private long nextSeriesId = 100;
     private long nextMatchId = 1000;
-    // The positions the next random draws take, in the order asked; 0 once used up.
+    // The answers the next random draws get, in the order asked; 0 once used up.
     private final List<Integer> draws = new ArrayList<>();
 
     @BeforeEach
@@ -356,10 +356,10 @@ class BalanceSeriesServiceTest {
     }
 
     @Test
-    void drawsThreeDifferentGamesAtRandomWhateverThePlayersCanPlay() {
+    void drawsTwoGamesAfterPppWhateverThePlayersCanPlay() {
         List<Long> ids = addPlayers(1, "P", "P", "P", "P", "P", "P");
-        // Out of PPP, PPT, PPZ, PTZ: the fourth, then the first of PPP, PPT, PPZ, then the first of PPT, PPZ.
-        draws.addAll(List.of(3, 0, 0));
+        // Of PPT, PPZ and PTZ the first is left out.
+        draws.add(0);
 
         BalanceSeriesListResponse response = service.start(
             7L,
@@ -371,20 +371,21 @@ class BalanceSeriesServiceTest {
 
         BalanceSeries series = storedSeries.getFirst();
         assertThat(series.getFormat()).isEqualTo(MatchSeriesFormat.RANDOM_THREE);
-        assertThat(series.getGameCompositions()).isEqualTo("PTZ,PPP,PPT");
-        // Nobody here plays Terran or Zerg, and the game is still PTZ.
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PTZ", 100L, 1, ADMIN, true);
+        assertThat(series.getGameCompositions()).isEqualTo("PPP,PPZ,PTZ");
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, true);
         assertThat(response.series().getFirst().format()).isEqualTo("RANDOM_THREE");
-        assertThat(response.series().getFirst().games().get(2).raceComposition()).isEqualTo("PPT");
+        // Nobody here plays Terran or Zerg, and the planned game is still PTZ.
+        assertThat(response.series().getFirst().games().get(2).raceComposition()).isEqualTo("PTZ");
         assertThat(response.series().getFirst().games().get(2).homePlayers())
             .extracting(player -> player.assignedRace())
-            .containsExactly("P", "P", "T");
+            .containsExactly("P", "T", "Z");
     }
 
     @Test
-    void playsRandomGamesAsDrawnAndStopsAtTwoWins() {
+    void playsRandomGamesAsDrawnUntilATeamHasTwoWins() {
         List<Long> ids = addPlayers(1, "P", "PZ", "P", "P", "P", "P");
-        draws.addAll(List.of(0, 2, 0));
+        // PPZ is left out.
+        draws.add(1);
         service.start(
             7L,
             List.of(new BalanceSeriesLineupRequest(ids.subList(0, 3), ids.subList(3, 6), "RANDOM_THREE")),
@@ -393,17 +394,19 @@ class BalanceSeriesServiceTest {
             false
         );
         BalanceSeries series = storedSeries.getFirst();
-        assertThat(series.getGameCompositions()).isEqualTo("PPP,PTZ,PPT");
+        assertThat(series.getGameCompositions()).isEqualTo("PPP,PPT,PTZ");
 
         playAndSync(series, 1, "HOME");
-        // Neither team can field PTZ: it is not turned into a game they share.
-        assertThat(game(series, 2).getRaceComposition()).isEqualTo("PTZ");
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PTZ", 100L, 2, ADMIN, true);
-        playAndSync(series, 2, "HOME");
+        // Neither team can field PPT or PTZ: they are not turned into a game they share.
+        assertThat(game(series, 2).getRaceComposition()).isEqualTo("PPT");
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPT", 100L, 2, ADMIN, true);
+        playAndSync(series, 2, "AWAY");
+        assertThat(game(series, 3).getRaceComposition()).isEqualTo("PTZ");
+        playAndSync(series, 3, "HOME");
 
         assertThat(series.getStatus()).isEqualTo(BalanceSeriesStatus.COMPLETED);
         assertThat(series.getWinnerTeam()).isEqualTo("HOME");
-        assertThat(game(series, 3)).isNull();
+        assertThat(series.getHomeWins()).isEqualTo(2);
     }
 
     @Test
