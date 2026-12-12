@@ -1587,6 +1587,7 @@
         "CANCELLED": "취소됨"
       },
       "winner": "{team} 승리",
+      "completedTitle": "완료된 시리즈 ({count}개)",
       "cancelButton": "시리즈 취소",
       "cancelling": "취소 중...",
       "cancelConfirm": "이 시리즈를 취소할까요? 이미 끝난 판은 일반 경기로 그대로 남습니다.",
@@ -1651,6 +1652,10 @@
       "title": "팀 편성 결과",
       "summary": "총 {totalPlayers}명으로 {teamCount}개 팀을 편성했습니다.",
       "selectedMode": "적용 모드",
+      "metricsTitle": "밸런스 지표",
+      "matchMetrics": "경기 {number}",
+      "expectedWinRate": "{team}팀 예상 승률",
+      "mmrDifference": "MMR 차이",
       "totalSelected": "총 참가자",
       "teamCount": "편성 팀",
       "assignedPlayers": "배정 인원",

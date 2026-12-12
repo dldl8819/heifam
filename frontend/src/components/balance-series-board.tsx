@@ -10,6 +10,8 @@ import { BALANCE_SERIES_POLL_MS, orderBoardSeries, seriesTeamNumber, teamLine } 
 import { t } from '@/lib/i18n'
 import { buildParticipantRaces, initialRaceDraft, raceDraftMatchesComposition } from '@/lib/team-tournament'
 import { startVisiblePolling } from '@/lib/visible-polling'
+import { copyTextWithFallback } from '@/lib/clipboard'
+import { formatBalanceSeriesChatText } from '@/lib/multi-balance-chat'
 import type { BalanceSeries, TeamSide, TournamentGame } from '@/types/api'
 
 type BalanceSeriesBoardProps = {
@@ -48,6 +50,8 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
   const [drafts, setDrafts] = useState<Record<number, GameDraft>>({})
   const [submittingMatchId, setSubmittingMatchId] = useState<number | null>(null)
   const [gameErrors, setGameErrors] = useState<Record<number, string>>({})
+  const [copiedSeriesId, setCopiedSeriesId] = useState<number | null>(null)
+  const [copyError, setCopyError] = useState(false)
 
   const load = useCallback(
     async (quiet = false) => {
@@ -178,6 +182,96 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
     }
   }
 
+  const handleCopySeries = async (series: BalanceSeries) => {
+    try {
+      await copyTextWithFallback(formatBalanceSeriesChatText(series))
+      setCopiedSeriesId(series.seriesId)
+      setCopyError(false)
+    } catch {
+      setCopiedSeriesId(null)
+      setCopyError(true)
+    }
+  }
+
+  const runningSeries = seriesList.filter((series) => series.status === 'IN_PROGRESS')
+  const completedSeries = seriesList.filter((series) => series.status !== 'IN_PROGRESS')
+
+  const renderSeriesCard = (series: BalanceSeries) => {
+    const running = series.status === 'IN_PROGRESS'
+    return (
+      <article key={series.seriesId} className={`${CARD_CLASS} space-y-3`}>
+        <header className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-0.5">
+            <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+              {seriesTitle(series)} · {t(`balanceSeries.formats.${series.format}`)}
+              {series.createdByNickname && (
+                <span className="ml-2 font-normal text-slate-500 dark:text-slate-400">
+                  {t('predictions.createdBy', { nickname: series.createdByNickname })}
+                </span>
+              )}
+            </p>
+            <p className="text-xs text-slate-700 dark:text-slate-200">
+              <span className="font-medium">{sideLabel(series, 'HOME')}</span> {teamLine(series.homePlayers)}
+            </p>
+            <p className="text-xs text-slate-700 dark:text-slate-200">
+              <span className="font-medium">{sideLabel(series, 'AWAY')}</span> {teamLine(series.awayPlayers)}
+            </p>
+          </div>
+          <div className="flex items-start gap-2 text-right">
+            <div>
+              <p className="text-lg font-semibold text-slate-900 dark:text-slate-100">
+                {series.homeWins} : {series.awayWins}
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {series.winnerTeam
+                  ? t('balanceSeries.board.winner', { team: sideLabel(series, series.winnerTeam) })
+                  : t(`balanceSeries.board.status.${series.status}`)}
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-1">
+              <button
+                type="button"
+                onClick={() => void handleCopySeries(series)}
+                className={SECONDARY_BUTTON_CLASS}
+              >
+                {copiedSeriesId === series.seriesId ? t('balance.copy.copiedButton') : t('balance.copy.button')}
+              </button>
+              {running && isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => void handleCancel(series)}
+                  disabled={cancellingId === series.seriesId}
+                  className={SECONDARY_BUTTON_CLASS}
+                >
+                  {cancellingId === series.seriesId
+                    ? t('balanceSeries.board.cancelling')
+                    : t('balanceSeries.board.cancelButton')}
+                </button>
+              )}
+            </div>
+          </div>
+        </header>
+        <ol className="space-y-2">
+          {series.games.map((game) => (
+            <li key={`${series.seriesId}-${game.gameNumber}`}>
+              <SeriesGameView
+                game={game}
+                homeLabel={sideLabel(series, 'HOME')}
+                awayLabel={sideLabel(series, 'AWAY')}
+                editable={game.status === 'NEXT' && running}
+                draft={draftFor(game)}
+                submitting={submittingMatchId === game.matchId}
+                error={game.matchId !== null ? gameErrors[game.matchId] : undefined}
+                onDraftChange={(change) => updateDraft(game, change)}
+                onSubmit={() => void handleSubmitGame(series, game)}
+              />
+            </li>
+          ))}
+        </ol>
+      </article>
+    )
+  }
+
   return (
     <section className="space-y-4">
       <article className={`${CARD_CLASS} space-y-1`}>
@@ -191,6 +285,7 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
             </AlertContent>
           </Alert>
         )}
+        {copyError && <p className="mt-2 text-xs text-rose-600 dark:text-rose-300">{t('balance.copy.failed')}</p>}
         {!loading && !error && seriesList.length === 0 && (
           <p className="pt-1 text-xs text-slate-500 dark:text-slate-400">{t('balanceSeries.board.empty')}</p>
         )}
@@ -198,75 +293,17 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
 
       {loading && <LoadingIndicator label={t('common.loading')} />}
 
-      {seriesList.length > 0 && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          {seriesList.map((series) => {
-            const running = series.status === 'IN_PROGRESS'
-            return (
-              <article key={series.seriesId} className={`${CARD_CLASS} space-y-3`}>
-                <header className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="space-y-0.5">
-                    <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                      {seriesTitle(series)} ·{' '}
-                      {t(`balanceSeries.formats.${series.format}`)}
-                      {/* Whom the series is waiting on for its next result. */}
-                      {series.createdByNickname && (
-                        <span className="ml-2 font-normal text-slate-500 dark:text-slate-400">
-                          {t('predictions.createdBy', { nickname: series.createdByNickname })}
-                        </span>
-                      )}
-                    </p>
-                    <p className="text-xs text-slate-700 dark:text-slate-200">
-                      <span className="font-medium">{sideLabel(series, 'HOME')}</span> {teamLine(series.homePlayers)}
-                    </p>
-                    <p className="text-xs text-slate-700 dark:text-slate-200">
-                      <span className="font-medium">{sideLabel(series, 'AWAY')}</span> {teamLine(series.awayPlayers)}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-                      {series.homeWins} : {series.awayWins}
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {series.winnerTeam
-                        ? t('balanceSeries.board.winner', { team: sideLabel(series, series.winnerTeam) })
-                        : t(`balanceSeries.board.status.${series.status}`)}
-                    </p>
-                    {running && isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => void handleCancel(series)}
-                        disabled={cancellingId === series.seriesId}
-                        className={`${SECONDARY_BUTTON_CLASS} mt-1`}
-                      >
-                        {cancellingId === series.seriesId
-                          ? t('balanceSeries.board.cancelling')
-                          : t('balanceSeries.board.cancelButton')}
-                      </button>
-                    )}
-                  </div>
-                </header>
-                <ol className="space-y-2">
-                  {series.games.map((game) => (
-                    <li key={`${series.seriesId}-${game.gameNumber}`}>
-                      <SeriesGameView
-                        game={game}
-                        homeLabel={sideLabel(series, 'HOME')}
-                        awayLabel={sideLabel(series, 'AWAY')}
-                        editable={game.status === 'NEXT' && running}
-                        draft={draftFor(game)}
-                        submitting={submittingMatchId === game.matchId}
-                        error={game.matchId !== null ? gameErrors[game.matchId] : undefined}
-                        onDraftChange={(change) => updateDraft(game, change)}
-                        onSubmit={() => void handleSubmitGame(series, game)}
-                      />
-                    </li>
-                  ))}
-                </ol>
-              </article>
-            )
-          })}
-        </div>
+      {runningSeries.length > 0 && <div className="grid gap-4 lg:grid-cols-2">{runningSeries.map(renderSeriesCard)}</div>}
+      {completedSeries.length > 0 && (
+        <details className={`${CARD_CLASS} group`}>
+          <summary className="cursor-pointer list-none text-sm font-semibold text-slate-900 marker:hidden dark:text-slate-100">
+            <span className="mr-2 inline-block transition-transform group-open:rotate-90">▶</span>
+            {t('balanceSeries.board.completedTitle', { count: completedSeries.length })}
+          </summary>
+          <div className="mt-4 grid gap-4 border-t border-slate-200 pt-4 dark:border-slate-700 lg:grid-cols-2">
+            {completedSeries.map(renderSeriesCard)}
+          </div>
+        </details>
       )}
     </section>
   )
