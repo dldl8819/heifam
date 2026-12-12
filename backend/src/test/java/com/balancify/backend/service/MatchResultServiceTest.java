@@ -348,6 +348,8 @@ class MatchResultServiceTest {
         Match match = new Match();
         match.setId(1L);
         match.setStatus(MatchStatus.CONFIRMED);
+        match.setBalanceSeriesId(1L);
+        when(balanceSeriesProgressService.ratesGame(match, "HOME")).thenReturn(true);
 
         List<MatchParticipant> participants = buildParticipants(match);
         Player anonymizedPlayer = participants.get(0).getPlayer();
@@ -432,6 +434,8 @@ class MatchResultServiceTest {
         match.setGroup(group);
         match.setStatus(MatchStatus.CONFIRMED);
         match.setTeamSize(3);
+        match.setBalanceSeriesId(2L);
+        when(balanceSeriesProgressService.ratesGame(match, "HOME")).thenReturn(true);
 
         Player inactivePlayer = player(7L, group, "LEGACY_NICKNAME", 1000);
         inactivePlayer.setActive(false);
@@ -1423,6 +1427,8 @@ class MatchResultServiceTest {
         match.setId(24L);
         match.setStatus(MatchStatus.CONFIRMED);
         match.setTeamSize(3);
+        match.setBalanceSeriesId(24L);
+        when(balanceSeriesProgressService.ratesGame(match, "HOME")).thenReturn(true);
 
         Group group = new Group();
         group.setId(1L);
@@ -1476,6 +1482,8 @@ class MatchResultServiceTest {
         match.setId(25L);
         match.setStatus(MatchStatus.CONFIRMED);
         match.setTeamSize(3);
+        match.setBalanceSeriesId(25L);
+        when(balanceSeriesProgressService.ratesGame(match, "HOME")).thenReturn(true);
 
         List<MatchParticipant> participants = buildParticipants(match);
         Player unassigned = participants.get(3).getPlayer();
@@ -1550,7 +1558,7 @@ class MatchResultServiceTest {
             matchResultService.processMatchResult(matchId, new MatchResultRequest("HOME"), "admin@example.com", "Admin", false);
 
             assertThat(match.getWinningTeam()).isEqualTo("HOME");
-            assertThat(participants.get(3).getPlayer().getTier()).isNotEqualTo("UNASSIGNED");
+            assertThat(participants.get(3).getPlayer().getTier()).isEqualTo("UNASSIGNED");
         }
     }
 
@@ -1840,6 +1848,8 @@ class MatchResultServiceTest {
         Match match = new Match();
         match.setId(4L);
         match.setStatus(MatchStatus.CONFIRMED);
+        match.setBalanceSeriesId(4L);
+        when(balanceSeriesProgressService.ratesGame(match, "AWAY")).thenReturn(true);
 
         Group group = new Group();
         group.setId(1L);
@@ -1964,6 +1974,8 @@ class MatchResultServiceTest {
         Match match = new Match();
         match.setId(matchId);
         match.setStatus(MatchStatus.CONFIRMED);
+        match.setBalanceSeriesId(matchId);
+        when(balanceSeriesProgressService.ratesGame(match, winnerTeam)).thenReturn(true);
 
         List<MatchParticipant> participants = buildParticipants(match);
 

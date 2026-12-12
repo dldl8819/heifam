@@ -315,6 +315,7 @@ class RatingReplayCalculatorTest {
         match.setStatus(MatchStatus.COMPLETED);
         match.setSource(MatchSource.BALANCED);
         match.setTeamSize(3);
+        match.setBalanceSeriesId(id);
         match.setResultRecordedAt(playedAt.plusMinutes(5));
         return match;
     }

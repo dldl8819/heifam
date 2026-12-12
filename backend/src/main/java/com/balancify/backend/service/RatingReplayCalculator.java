@@ -91,7 +91,7 @@ class RatingReplayCalculator {
             }
 
             int teamSize = resolveRequiredTeamSize(match, participants);
-            boolean ratingAffecting = RankedMatchPolicy.affectsRating(teamSize);
+            boolean ratingAffecting = RankedMatchPolicy.affectsRating(teamSize, match.getBalanceSeriesId() != null);
             // A series game that does not decide its series is replayed with no change (BalanceSeriesRatingPolicy).
             boolean movesRatings = ratingAffecting && !unratedMatchIds.contains(match.getId());
             List<MatchParticipant> homeParticipants = participants.stream()

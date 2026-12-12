@@ -321,7 +321,7 @@ public class MatchResultService {
         );
         List<MatchParticipant> participants = validatedParticipants.all();
         int teamSize = validatedParticipants.teamSize();
-        boolean ratingAffecting = RankedMatchPolicy.affectsRating(teamSize);
+        boolean ratingAffecting = RankedMatchPolicy.affectsRating(teamSize, match.getBalanceSeriesId() != null);
         // A multi-balance series started since V88 moves ratings once, with the game that decides
         // it; its other games are recorded with no change (BalanceSeriesRatingPolicy).
         boolean movesRatings = ratingAffecting
@@ -416,7 +416,7 @@ public class MatchResultService {
         // The first result of a balanced 3v3 match earns its recorder a point. Manual entries do not,
         // so made-up matches cannot be used to collect points.
         if (!allowReprocess
-            && ratingAffecting
+            && RankedMatchPolicy.hasRatedTeamSize(teamSize)
             && match.getSource() == MatchSource.BALANCED
             && normalizedRecordedByEmail != null) {
             pointService.grantMatchResultPoint(normalizedRecordedByEmail, match.getId());
