@@ -202,7 +202,7 @@ public class MatchConfirmationService {
         }
         long home = participants.stream().filter(participant -> TEAM_HOME.equals(normalizeTeam(participant.getTeam()))).count();
         long away = participants.stream().filter(participant -> TEAM_AWAY.equals(normalizeTeam(participant.getTeam()))).count();
-        return home == away && RankedMatchPolicy.affectsRating((int) home);
+        return home == away && RankedMatchPolicy.hasRatedTeamSize((int) home);
     }
 
     private OffsetDateTime confirmDeadline(Match match) {
