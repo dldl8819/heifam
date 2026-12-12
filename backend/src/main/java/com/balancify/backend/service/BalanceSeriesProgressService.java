@@ -23,7 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * Keeps a multi-balance series in step with its games, as TournamentProgressService does for
  * tournaments: whenever a game is recorded, corrected or deleted, the series is counted again
- * from its matches and the next game is set up as a match waiting for its result. Results are
+ * from its matches and all planned games are set up as matches waiting for their results. Results are
  * recorded through the usual match result API by whoever may record ordinary matches.
  */
 @Service
@@ -97,7 +97,7 @@ public class BalanceSeriesProgressService {
         );
     }
 
-    /** Recounts the series of a recorded, corrected or deleted game and sets up its next game. */
+    /** Recounts the series of a recorded, corrected or deleted game and keeps its planned games ready. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void sync(Long balanceSeriesId) {
         sync(balanceSeriesId, null);
@@ -119,10 +119,17 @@ public class BalanceSeriesProgressService {
         syncSeries(series, matchRepository.findByBalanceSeriesIdOrderBySeriesGameNumberAsc(series.getId()), actorEmail);
     }
 
-    /** Sets up the first game of a series just saved, by the member who started it. */
+    /** Sets up every planned game of a new series, by the member who started it. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void open(BalanceSeries series, String actorEmail) {
-        syncSeries(series, List.of(), actorEmail);
+        for (int gameNumber = 1; gameNumber <= series.plannedCompositions().size(); gameNumber++) {
+            createGame(series, gameNumber, actorEmail);
+        }
+        syncSeries(
+            series,
+            matchRepository.findByBalanceSeriesIdOrderBySeriesGameNumberAsc(series.getId()),
+            actorEmail
+        );
     }
 
     /** Removes the games of a cancelled series that were set up but never played. */
@@ -156,9 +163,13 @@ public class BalanceSeriesProgressService {
         series.setWinnerTeam(null);
         series.setFinishedAt(null);
         int nextNumber = recorded.stream().mapToInt(this::gameNumber).max().orElse(0) + 1;
-        deleteUnplayed(unplayed.stream().filter(game -> gameNumber(game) != nextNumber).toList());
         boolean nextReady = unplayed.stream().anyMatch(game -> gameNumber(game) == nextNumber);
-        if (!nextReady && nextNumber <= series.plannedCompositions().size()) {
+        if (nextReady && actorEmail != null && !actorEmail.isBlank()) {
+            unplayed.stream()
+                .filter(game -> gameNumber(game) == nextNumber)
+                .findFirst()
+                .ifPresent(game -> game.setCreatedByEmail(actorEmail));
+        } else if (!nextReady && nextNumber <= series.plannedCompositions().size()) {
             createGame(series, nextNumber, actorEmail != null && !actorEmail.isBlank() ? actorEmail : lastCreator(games));
         }
     }

@@ -184,6 +184,25 @@ export default function MultiBalancePage() {
     setSeriesList(nextSeries)
   }, [])
 
+  // The result copy starts with the compositions returned when the series was opened, but a
+  // result editor may later change a game's race composition. Prefer the latest board response so
+  // copying never reproduces a stale composition.
+  const currentStartedCompositions = useMemo(() => {
+    const compositions = { ...startedCompositions }
+    seriesList.forEach((series) => {
+      if (series.matchNumber === null) {
+        return
+      }
+      const latest = series.games
+        .map((game) => game.raceComposition)
+        .filter((composition): composition is NonNullable<typeof composition> => typeof composition === 'string')
+      if (latest.length > 0) {
+        compositions[series.matchNumber] = latest
+      }
+    })
+    return compositions
+  }, [seriesList, startedCompositions])
+
   const handleResetSelection = () => {
     resetSelection()
     clearResult()
@@ -370,7 +389,7 @@ export default function MultiBalancePage() {
             {copyFailed && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{t('balance.copy.failed')}</p>}
             <button
               type="button"
-              onClick={() => void handleCopy('all', formatMultiBalanceChatText(result, startedCompositions))}
+              onClick={() => void handleCopy('all', formatMultiBalanceChatText(result, currentStartedCompositions))}
               aria-label={t('multiBalance.copy.allAriaLabel')}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >

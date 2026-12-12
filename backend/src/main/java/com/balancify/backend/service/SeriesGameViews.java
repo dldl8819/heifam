@@ -41,14 +41,20 @@ final class SeriesGameViews {
             Match game = gamesByNumber.get(number);
             if (game != null) {
                 Map<Long, MatchParticipant> participants = participantsByGame.getOrDefault(game.getId(), Map.of());
+                List<TournamentGamePlayerResponse> playersForGame = participants.isEmpty()
+                    ? plannedPlayers(homeIds, game.getRaceComposition(), anyRaces, players)
+                    : recordedPlayers(homeIds, participants, players);
+                List<TournamentGamePlayerResponse> awayPlayersForGame = participants.isEmpty()
+                    ? plannedPlayers(awayIds, game.getRaceComposition(), anyRaces, players)
+                    : recordedPlayers(awayIds, participants, players);
                 responses.add(new TournamentGameResponse(
                     number,
                     game.getRaceComposition(),
                     game.getWinningTeam() == null ? "NEXT" : "PLAYED",
                     game.getId(),
                     game.getWinningTeam(),
-                    recordedPlayers(homeIds, participants, players),
-                    recordedPlayers(awayIds, participants, players)
+                    playersForGame,
+                    awayPlayersForGame
                 ));
                 continue;
             }
