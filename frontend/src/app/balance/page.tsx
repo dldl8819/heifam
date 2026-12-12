@@ -123,6 +123,7 @@ type MultiBalancePageMemory = {
   balanceMode: MultiBalanceMode
   seriesStarted: boolean
   seriesFormats: Record<number, TournamentSeriesFormat>
+  startedCompositions?: Record<number, string[]>
 }
 
 export default function MultiBalancePage() {
@@ -139,6 +140,9 @@ export default function MultiBalancePage() {
   const [balanceMode, setBalanceMode] = useState<MultiBalanceMode>(recalled?.balanceMode ?? DEFAULT_MULTI_BALANCE_MODE)
   const [startingSeries, setStartingSeries] = useState<boolean>(false)
   const [seriesStarted, setSeriesStarted] = useState<boolean>(recalled?.seriesStarted ?? false)
+  const [startedCompositions, setStartedCompositions] = useState<Record<number, string[]>>(
+    () => recalled?.startedCompositions ?? {},
+  )
   const [seriesError, setSeriesError] = useState<string | null>(null)
   const [seriesRefreshSignal, setSeriesRefreshSignal] = useState<number>(0)
   // The format picked per match number; a match left out plays random games when 3:3, else its plan.
@@ -152,8 +156,9 @@ export default function MultiBalancePage() {
       balanceMode,
       seriesStarted,
       seriesFormats,
+      startedCompositions,
     })
-  }, [result, balanceMode, seriesStarted, seriesFormats])
+  }, [result, balanceMode, seriesStarted, seriesFormats, startedCompositions])
   // What was copied last: the whole result, or one match by its number.
   const [copied, setCopied] = useState<'all' | number | null>(null)
   const [copyFailed, setCopyFailed] = useState<boolean>(false)
@@ -169,6 +174,7 @@ export default function MultiBalancePage() {
     setCopied(null)
     setCopyFailed(false)
     setSeriesStarted(false)
+    setStartedCompositions({})
     setSeriesError(null)
     setSeriesFormats({})
   }
@@ -230,6 +236,7 @@ export default function MultiBalancePage() {
       )
       revealResultRef.current = true
       setResult(response)
+      await startSeriesAutomatically(response)
     } catch (error) {
       if (error instanceof Error && error.message.trim().length > 0) {
         setSubmitError(`${t('multiBalance.generateError')} (${error.message})`)
@@ -288,6 +295,54 @@ export default function MultiBalancePage() {
         : [],
     [players, result]
   )
+
+  const saveStartedSeriesCompositions = (seriesList: {
+    series: Array<{ matchNumber: number | null; games: Array<{ raceComposition: string | null }> }>
+  }) => {
+    const compositions: Record<number, string[]> = {}
+    for (const series of seriesList.series) {
+      if (series.matchNumber === null) continue
+      const games = series.games
+        .map((game) => game.raceComposition)
+        .filter((composition): composition is NonNullable<typeof composition> => typeof composition === 'string')
+      if (games.length > 0) compositions[series.matchNumber] = games
+    }
+    setStartedCompositions(compositions)
+  }
+
+  const startSeriesAutomatically = async (nextResult: MultiBalanceResponse): Promise<boolean> => {
+    if (nextResult.matches.length === 0 || nextResult.matches.some((match) => match.teamSize !== 3)) {
+      return false
+    }
+    const nextLineups = buildSeriesLineups(nextResult.matches, {})
+    const nextUnassigned = unassignedNicknames(
+      nextResult.matches.flatMap((match) => [...match.homeTeam, ...match.awayTeam]).map((player) => player.playerId),
+      players,
+    )
+    if (!nextLineups || nextUnassigned.length > 0) {
+      return false
+    }
+    setStartingSeries(true)
+    setSeriesError(null)
+    try {
+      const response = await apiClient.startBalanceSeries(TEMP_GROUP_ID, nextLineups)
+      saveStartedSeriesCompositions(response)
+      setSeriesStarted(true)
+      revealSeriesBoardRef.current = true
+      setSeriesRefreshSignal((previous) => previous + 1)
+      return true
+    } catch (error) {
+      setSeriesError(
+        error instanceof Error && error.message.trim().length > 0
+          ? `${t('balanceSeries.plan.startError')} (${error.message})`
+          : t('balanceSeries.plan.startError'),
+      )
+      return false
+    } finally {
+      setStartingSeries(false)
+    }
+  }
+
   const canStartSeries =
     result !== null &&
     // A 3:3 match without a plan plays random games; a 2:2 one cannot start.
@@ -310,7 +365,8 @@ export default function MultiBalancePage() {
     setStartingSeries(true)
     setSeriesError(null)
     try {
-      await apiClient.startBalanceSeries(TEMP_GROUP_ID, seriesLineups)
+      const response = await apiClient.startBalanceSeries(TEMP_GROUP_ID, seriesLineups)
+      saveStartedSeriesCompositions(response)
       setSeriesStarted(true)
       revealSeriesBoardRef.current = true
       setSeriesRefreshSignal((previous) => previous + 1)
@@ -352,7 +408,16 @@ export default function MultiBalancePage() {
             {/* One line for this match's own lobby chat. */}
             <button
               type="button"
-              onClick={() => void handleCopy(match.matchNumber, formatMultiBalanceMatchChatText(match, matchIndex))}
+              onClick={() => void handleCopy(
+                match.matchNumber,
+                formatMultiBalanceMatchChatText(
+                  match,
+                  matchIndex,
+                  startedCompositions[match.matchNumber] ?? match.seriesPlan?.games
+                    ?.map((game) => game.raceComposition)
+                    .filter((composition): composition is NonNullable<typeof composition> => typeof composition === 'string') ?? [],
+                ),
+              )}
               aria-label={t('multiBalance.copy.matchAriaLabel', { number: match.matchNumber })}
               className="rounded-md border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
             >
@@ -536,7 +601,7 @@ export default function MultiBalancePage() {
             {copyFailed && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{t('balance.copy.failed')}</p>}
             <button
               type="button"
-              onClick={() => void handleCopy('all', formatMultiBalanceChatText(result))}
+              onClick={() => void handleCopy('all', formatMultiBalanceChatText(result, startedCompositions))}
               aria-label={t('multiBalance.copy.allAriaLabel')}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >

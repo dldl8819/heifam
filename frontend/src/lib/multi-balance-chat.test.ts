@@ -48,6 +48,31 @@ describe('multi-balance chat text', () => {
     expect(formatMultiBalanceMatchChatText(withRace, 0)).toContain('1팀: YOUR_USERNAME_1(T) / 2팀: YOUR_USERNAME_2')
   })
 
+  it('appends the started series race compositions to the copied line', () => {
+    const line = formatMultiBalanceMatchChatText(
+      match(1, ['YOUR_USERNAME_1'], ['YOUR_USERNAME_2']),
+      0,
+      ['PPP', 'PPZ', 'PTZ'],
+    )
+
+    expect(line).toBe('1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2 / 1팀 승률 51.23% / PPP, PPZ, PTZ')
+  })
+
+  it('uses the actual started compositions when formatting the whole result', () => {
+    const result: MultiBalanceResponse = {
+      balanceMode: 'MMR_FIRST',
+      totalPlayers: 2,
+      assignedPlayers: 2,
+      waitingPlayers: [],
+      matchCount: 1,
+      matches: [match(1, ['YOUR_USERNAME_1'], ['YOUR_USERNAME_2'])],
+    }
+
+    expect(formatMultiBalanceChatText(result, { 1: ['PPP', 'PPT', 'PTZ'] })).toContain(
+      '/ PPP, PPT, PTZ',
+    )
+  })
+
   it('lists every match on its own line and then the players left waiting', () => {
     const result: MultiBalanceResponse = {
       balanceMode: 'MMR_FIRST',
