@@ -207,7 +207,11 @@ class BalanceSeriesServiceTest {
         // Series started now move ratings once, with the game that decides them.
         assertThat(storedSeries).extracting(BalanceSeries::isMmrBySeries).containsOnly(true);
         verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 2, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 3, ADMIN, false);
         verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPP", 101L, 1, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPT", 101L, 2, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPZ", 101L, 3, ADMIN, false);
         verify(operationAuditLogService).recordBalanceSeriesStarted(ADMIN, "Ops", 7L, 2);
         assertThat(response.series()).hasSize(2);
         assertThat(storedSeries).extracting(BalanceSeries::getMatchNumber).containsExactly(1, 2);
@@ -215,7 +219,7 @@ class BalanceSeriesServiceTest {
         assertThat(response.series().getFirst().homeTeamNumber()).isEqualTo(3);
         assertThat(response.series().getFirst().awayTeamNumber()).isEqualTo(4);
         assertThat(response.series().getLast().games()).extracting(TournamentGameResponse::status)
-            .containsExactly("NEXT", "UPCOMING", "UPCOMING");
+            .containsExactly("NEXT", "NEXT", "NEXT");
         // Newest first: the mixed series shows who takes Terran in its planned second game.
         assertThat(response.series().getFirst().games().get(1).homePlayers())
             .extracting(player -> player.assignedRace())
@@ -355,6 +359,8 @@ class BalanceSeriesServiceTest {
         assertThat(series.getTeamSize()).isEqualTo(2);
         assertThat(series.getGameCompositions()).isEqualTo("PP,PT,PZ");
         verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PP", 100L, 1, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PT", 100L, 2, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PZ", 100L, 3, ADMIN, false);
     }
 
     @Test
@@ -377,6 +383,8 @@ class BalanceSeriesServiceTest {
         assertThat(series.getFormat()).isEqualTo(MatchSeriesFormat.RANDOM_THREE);
         assertThat(series.getGameCompositions()).isEqualTo("PPP,PTZ,PPZ");
         verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PTZ", 100L, 2, ADMIN, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPZ", 100L, 3, ADMIN, true);
         assertThat(response.series().getFirst().format()).isEqualTo("RANDOM_THREE");
         // Nobody here plays Terran or Zerg, and the planned game 2 is still PTZ.
         assertThat(response.series().getFirst().games().get(1).raceComposition()).isEqualTo("PTZ");
@@ -403,6 +411,8 @@ class BalanceSeriesServiceTest {
         assertThat(series.getGameCompositions()).isEqualTo("PPT,PPP,PTZ");
         // Neither team can field PPT or PTZ: they are not turned into a game they share.
         verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPT", 100L, 1, ADMIN, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 2, ADMIN, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PTZ", 100L, 3, ADMIN, true);
 
         playAndSync(series, 1, "HOME");
         assertThat(game(series, 2).getRaceComposition()).isEqualTo("PPP");
