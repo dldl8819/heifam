@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAdminAuth } from '@/lib/admin-auth'
 import { apiClient } from '@/lib/api'
 import { BalanceModeSwitch } from '@/components/balance-mode-switch'
 import { BalanceSeriesBoard } from '@/components/balance-series-board'
+import { BalanceSeriesGameEditor } from '@/components/balance-series-game-editor'
 import { TierParticipantBoard } from '@/components/tier-participant-board'
 import { Alert, AlertContent, AlertDescription, AlertIcon, AlertTitle } from '@/components/ui/alert'
 import {
@@ -20,7 +21,7 @@ import { revealBelowSiteHeader } from '@/lib/reveal-below-header'
 import { buildMultiBalanceRequestPayload, DEFAULT_MULTI_BALANCE_MODE } from '@/lib/multi-balance-mode'
 import { useParticipantSelection } from '@/lib/use-participant-selection'
 import { unassignedNicknames } from '@/lib/unassigned-players'
-import type { BalancePlayerInput, MultiBalanceResponse } from '@/types/api'
+import type { BalancePlayerInput, BalanceSeries, MultiBalanceResponse } from '@/types/api'
 
 const TEMP_GROUP_ID = 1
 const MINIMUM_SELECTION_SLOTS = 4
@@ -107,7 +108,7 @@ type MultiBalancePageMemory = {
 }
 
 export default function MultiBalancePage() {
-  const { canViewMmr } = useAdminAuth()
+  const { canViewMmr, nickname } = useAdminAuth()
   const { mmrVisible } = useMmrVisibility()
   const showMmr = canViewMmr && mmrVisible
   // Coming back from another menu, the page picks up where it was left.
@@ -125,6 +126,7 @@ export default function MultiBalancePage() {
   )
   const [seriesError, setSeriesError] = useState<string | null>(null)
   const [seriesRefreshSignal, setSeriesRefreshSignal] = useState<number>(0)
+  const [seriesList, setSeriesList] = useState<BalanceSeries[]>([])
   useEffect(() => {
     rememberPageState<MultiBalancePageMemory>(MULTI_BALANCE_MEMORY_KEY, {
       result,
@@ -149,6 +151,7 @@ export default function MultiBalancePage() {
     setSeriesStarted(false)
     setStartedCompositions({})
     setSeriesError(null)
+    setSeriesList([])
   }
   const {
     players,
@@ -177,6 +180,9 @@ export default function MultiBalancePage() {
         ? t('multiBalance.validation.minimumFour')
         : null
   const displayTeams = useMemo(() => (result ? buildDisplayTeams(result) : []), [result])
+  const handleSeriesListChange = useCallback((nextSeries: BalanceSeries[]) => {
+    setSeriesList(nextSeries)
+  }, [])
 
   const handleResetSelection = () => {
     resetSelection()
@@ -259,6 +265,15 @@ export default function MultiBalancePage() {
     }
     setStartedCompositions(compositions)
   }
+
+  const normalizedNickname = nickname?.trim().toLowerCase() ?? ''
+  const ownRunningSeries = seriesList.filter((series) => {
+    if (series.status !== 'IN_PROGRESS' || normalizedNickname.length === 0) return false
+    return series.createdByNickname?.trim().toLowerCase() === normalizedNickname ||
+      [...series.homePlayers, ...series.awayPlayers].some(
+        (player) => player.nickname?.trim().toLowerCase() === normalizedNickname,
+      )
+  })
 
   const startSeriesAutomatically = async (nextResult: MultiBalanceResponse): Promise<boolean> => {
     if (nextResult.matches.length === 0 || nextResult.matches.some((match) => match.teamSize !== 3)) {
@@ -451,6 +466,35 @@ export default function MultiBalancePage() {
             })}
           </div>
 
+          {ownRunningSeries.length > 0 && (
+            <section className="space-y-3">
+              <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t('balanceSeries.board.myInputTitle')}</h4>
+              <div className="grid gap-3 md:grid-cols-2">
+                {ownRunningSeries.map((series) => {
+                  const nextGame = series.games.find((game) => game.status === 'NEXT')
+                  if (!nextGame) return null
+                  return (
+                    <article key={`inline-series-${series.seriesId}`} className="rounded-lg border border-indigo-200 bg-white p-4 shadow-xs dark:border-indigo-800 dark:bg-slate-900">
+                      <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                        {t('balanceSeries.board.matchLabel', { number: series.matchNumber ?? series.seriesId })} · {series.homeWins} : {series.awayWins}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                        {series.homePlayers.map((player) => player.nickname ?? '-').join(', ')} vs {series.awayPlayers.map((player) => player.nickname ?? '-').join(', ')}
+                      </p>
+                      <div className="mt-3">
+                        <BalanceSeriesGameEditor
+                          series={series}
+                          game={nextGame}
+                          onSubmitted={() => setSeriesRefreshSignal((previous) => previous + 1)}
+                        />
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </section>
+          )}
+
           <section className="space-y-3">
             <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t('multiBalance.result.metricsTitle')}</h4>
             <div className="grid gap-3 md:grid-cols-2">
@@ -482,7 +526,11 @@ export default function MultiBalancePage() {
       )}
 
       <div ref={seriesBoardRef} tabIndex={-1} className="outline-hidden">
-        <BalanceSeriesBoard groupId={TEMP_GROUP_ID} refreshSignal={seriesRefreshSignal} />
+        <BalanceSeriesBoard
+          groupId={TEMP_GROUP_ID}
+          refreshSignal={seriesRefreshSignal}
+          onSeriesListChange={handleSeriesListChange}
+        />
       </div>
     </section>
   )
