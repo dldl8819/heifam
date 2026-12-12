@@ -1,6 +1,6 @@
 'use client'
 
-import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode } from 'react'
 import { t } from '@/lib/i18n'
 import {
   findParticipantByInputValue,
@@ -22,6 +22,7 @@ type TierParticipantBoardProps = {
   emptyMessage: string
   duplicateMessage: string
   resetLabel: string
+  action?: ReactNode
   minimumBoardRows?: number
   inputRefs?: MutableRefObject<Array<HTMLInputElement | null>>
   onReset: () => void
@@ -85,6 +86,7 @@ export function TierParticipantBoard({
   emptyMessage,
   duplicateMessage,
   resetLabel,
+  action,
   minimumBoardRows = 6,
   inputRefs,
   onReset,
@@ -156,13 +158,16 @@ export function TierParticipantBoard({
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{title}</h3>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{helper}</p>
         </div>
-        <button
-          type="button"
-          onClick={onReset}
-          className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
-        >
-          {resetLabel}
-        </button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onReset}
+            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-slate-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+          >
+            {resetLabel}
+          </button>
+          {action}
+        </div>
       </div>
 
       <p className="mt-3 text-xs font-medium text-slate-500 dark:text-slate-400">{selectedCountLabel}</p>

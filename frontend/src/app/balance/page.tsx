@@ -322,8 +322,8 @@ export default function MultiBalancePage() {
         </Alert>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <div className="xl:col-span-2">
+      <div className="grid gap-4">
+        <div>
           <TierParticipantBoard
             title={t('multiBalance.selection.title')}
             helper={t('multiBalance.selection.helper')}
@@ -335,15 +335,21 @@ export default function MultiBalancePage() {
             emptyMessage={t('multiBalance.selection.empty')}
             duplicateMessage={t('balance.validation.duplicate')}
             resetLabel={t('multiBalance.selection.reset')}
+            action={(
+              <button
+                type="button"
+                onClick={handleGenerateMultiBalance}
+                disabled={!canSubmit}
+                className="rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white dark:disabled:bg-slate-700 dark:disabled:text-slate-400"
+              >
+                {submitting ? t('multiBalance.summary.submitting') : t('multiBalance.summary.submit')}
+              </button>
+            )}
             inputRefs={participantInputRefs}
             onReset={handleResetSelection}
             onSlotInputChange={handleSlotInputChange}
             onSlotAutocomplete={handleSlotAutocomplete}
           />
-        </div>
-
-        <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t('multiBalance.summary.title')}</h3>
           {validationMessage && (
             <p className="mt-3 text-xs text-amber-700 dark:text-amber-300">{validationMessage}</p>
           )}
@@ -355,16 +361,7 @@ export default function MultiBalancePage() {
               </AlertContent>
             </Alert>
           )}
-
-          <button
-            type="button"
-            onClick={handleGenerateMultiBalance}
-            disabled={!canSubmit}
-            className="mt-4 w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white dark:disabled:bg-slate-700 dark:disabled:text-slate-400"
-          >
-            {submitting ? t('multiBalance.summary.submitting') : t('multiBalance.summary.submit')}
-          </button>
-        </article>
+        </div>
       </div>
 
       {result && (
