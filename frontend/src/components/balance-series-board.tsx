@@ -18,6 +18,7 @@ type BalanceSeriesBoardProps = {
   groupId: number
   // Bumped by the page after it starts series, so the board shows them at once.
   refreshSignal: number
+  onSeriesListChange?: (series: BalanceSeries[]) => void
 }
 
 const CARD_CLASS = 'rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900'
@@ -40,9 +41,9 @@ function describeError(error: unknown, fallback: string): string {
 }
 
 /** The series started from multi-balance results: score, games and a result form for the game in play. */
-export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoardProps) {
+export function BalanceSeriesBoard({ groupId, refreshSignal, onSeriesListChange }: BalanceSeriesBoardProps) {
   // Members run series; cancelling one stays with admins, as the backend enforces.
-  const { isAdmin } = useAdminAuth()
+  const { isAdmin, nickname } = useAdminAuth()
   const [seriesList, setSeriesList] = useState<BalanceSeries[]>([])
   const [loading, setLoading] = useState<boolean>(true)
   const [error, setError] = useState<string | null>(null)
@@ -60,7 +61,9 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
       }
       try {
         const response = await apiClient.getBalanceSeries(groupId)
-        setSeriesList(orderBoardSeries(response.series))
+        const ordered = orderBoardSeries(response.series)
+        setSeriesList(ordered)
+        onSeriesListChange?.(ordered)
         setError(null)
       } catch {
         if (!quiet) {
@@ -72,7 +75,7 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
         }
       }
     },
-    [groupId],
+    [groupId, onSeriesListChange],
   )
 
   useEffect(() => {
@@ -173,7 +176,9 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
     setError(null)
     try {
       const response = await apiClient.cancelBalanceSeries(groupId, series.seriesId)
-      setSeriesList(orderBoardSeries(response.series))
+      const ordered = orderBoardSeries(response.series)
+      setSeriesList(ordered)
+      onSeriesListChange?.(ordered)
     } catch (cancelError) {
       setError(describeError(cancelError, t('balanceSeries.board.cancelError')))
       void load(true)
@@ -195,6 +200,14 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
 
   const runningSeries = seriesList.filter((series) => series.status === 'IN_PROGRESS')
   const completedSeries = seriesList.filter((series) => series.status !== 'IN_PROGRESS')
+  const normalizedNickname = nickname?.trim().toLowerCase() ?? ''
+  const isOwnSeries = (series: BalanceSeries) =>
+    normalizedNickname.length > 0 &&
+    (series.createdByNickname?.trim().toLowerCase() === normalizedNickname ||
+      [...series.homePlayers, ...series.awayPlayers].some(
+        (player) => player.nickname?.trim().toLowerCase() === normalizedNickname,
+      ))
+  const visibleRunningSeries = runningSeries.filter((series) => !isOwnSeries(series))
 
   const renderSeriesCard = (series: BalanceSeries) => {
     const running = series.status === 'IN_PROGRESS'
@@ -293,7 +306,7 @@ export function BalanceSeriesBoard({ groupId, refreshSignal }: BalanceSeriesBoar
 
       {loading && <LoadingIndicator label={t('common.loading')} />}
 
-      {runningSeries.length > 0 && <div className="grid gap-4 lg:grid-cols-2">{runningSeries.map(renderSeriesCard)}</div>}
+      {visibleRunningSeries.length > 0 && <div className="grid gap-4 lg:grid-cols-2">{visibleRunningSeries.map(renderSeriesCard)}</div>}
       {completedSeries.length > 0 && (
         <details className={`${CARD_CLASS} group`}>
           <summary className="cursor-pointer list-none text-sm font-semibold text-slate-900 marker:hidden dark:text-slate-100">
