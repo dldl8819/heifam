@@ -1,5 +1,5 @@
 import { formatPercent } from '@/lib/percent'
-import type { BalancePlayerInput, MultiBalanceMatch, MultiBalanceResponse } from '@/types/api'
+import type { BalancePlayerInput, BalanceSeries, MultiBalanceMatch, MultiBalanceResponse } from '@/types/api'
 
 function formatPlayerForChat(player: BalancePlayerInput): string {
   return `${player.name}${player.assignedRace ? `(${player.assignedRace})` : ''}`
@@ -43,4 +43,19 @@ export function formatMultiBalanceChatText(
     lines.push(`대기: ${result.waitingPlayers.map((player) => player.nickname).join(', ')}`)
   }
   return lines.join('\n')
+}
+
+/** A completed or running series in the board, suitable for lobby chat. */
+export function formatBalanceSeriesChatText(series: BalanceSeries): string {
+  const home = series.homePlayers.map((player) => player.nickname ?? '-').join(', ')
+  const away = series.awayPlayers.map((player) => player.nickname ?? '-').join(', ')
+  const compositions = series.games
+    .map((game) => game.raceComposition)
+    .filter((composition): composition is NonNullable<typeof composition> => typeof composition === 'string')
+  const compositionText = compositions.length > 0 ? ` / ${compositions.join(', ')}` : ''
+  return `${seriesTeamNumberForChat(series, 'HOME')}팀: ${home} / ${seriesTeamNumberForChat(series, 'AWAY')}팀: ${away}${compositionText}`
+}
+
+function seriesTeamNumberForChat(series: BalanceSeries, side: 'HOME' | 'AWAY'): number {
+  return side === 'HOME' ? series.homeTeamNumber ?? 1 : series.awayTeamNumber ?? 2
 }
