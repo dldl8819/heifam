@@ -384,6 +384,32 @@ class PredictionServiceTest {
             .containsExactly(tuple(13L, true, false, false), tuple(12L, true, true, true));
     }
 
+    @Test
+    void opensASeriesGameForPredictionsWhenItsTurnComesNotWhenItWasSetUp() {
+        Match waiting = match(21L, NOW.minusMinutes(1));
+        waiting.setBalanceSeriesId(5L);
+        waiting.setSeriesGameNumber(2);
+        assertThat(service.isOpen(waiting, NOW)).isFalse();
+
+        // Set up with its series forty minutes ago; game 1 ended a minute ago.
+        Match next = match(22L, NOW.minusMinutes(40));
+        next.setBalanceSeriesId(5L);
+        next.setSeriesGameNumber(2);
+        next.setSeriesReadyAt(NOW.minusMinutes(1));
+        assertThat(service.isOpen(next, NOW)).isTrue();
+        assertThat(service.isOpen(next, NOW.plusMinutes(2))).isFalse();
+
+        when(matchRepository.findAwaitingResultSince(eq(1L), any())).thenReturn(List.of(next));
+        when(matchPredictionRepository.findResolvedByPredictors(any(), any())).thenReturn(List.of());
+        when(matchParticipantRepository.findByMatchIdInWithPlayerAndMatch(anyList())).thenReturn(participants(next));
+        when(accessControlService.resolvePersonNames(any())).thenReturn(new java.util.HashMap<>());
+
+        assertThat(service.board(1L, ADMIN, null).open()).singleElement().satisfies(response -> {
+            assertThat(response.createdAt()).isEqualTo(NOW.minusMinutes(1));
+            assertThat(response.closesAt()).isEqualTo(NOW.plusMinutes(2));
+        });
+    }
+
     private void stubMatch(Match match, List<MatchParticipant> participants) {
         when(matchRepository.findByIdForUpdate(match.getId())).thenReturn(Optional.of(match));
         when(matchParticipantRepository.findByMatchIdWithPlayerAndMatch(match.getId())).thenReturn(participants);

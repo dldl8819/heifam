@@ -15,6 +15,7 @@ import com.balancify.backend.repository.MatchParticipantRepository;
 import com.balancify.backend.repository.MatchRepository;
 import com.balancify.backend.repository.PlayerRepository;
 import com.balancify.backend.service.exception.MatchConflictException;
+import com.balancify.backend.service.exception.MatchEditForbiddenException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -169,17 +170,23 @@ public class BalanceSeriesService {
         }
 
         operationAuditLogService.recordBalanceSeriesStarted(actorEmail, actorNickname, groupId, normalized.size());
-        return list(groupId, showMmr);
+        return list(groupId, actorEmail, showMmr);
     }
 
     /** Running series, and those that finished after starting within the board window. */
     @Transactional(readOnly = true)
-    public BalanceSeriesListResponse list(Long groupId, boolean showMmr) {
+    public BalanceSeriesListResponse list(Long groupId, String viewerEmail, boolean showMmr) {
         OffsetDateTime since = OffsetDateTime.now(clock).minus(BOARD_WINDOW);
-        return new BalanceSeriesListResponse(toResponses(balanceSeriesRepository.findRecentForBoard(groupId, since), showMmr));
+        return new BalanceSeriesListResponse(
+            toResponses(balanceSeriesRepository.findRecentForBoard(groupId, since), viewerEmail, showMmr)
+        );
     }
 
-    /** Games already played stay as ordinary matches; a game set up but not played is removed. */
+    /**
+     * Admins cancel any running series; whoever started one takes it back while no game of it has a
+     * result, as a wrong line-up starts the moment it is made. Games already played stay as
+     * ordinary matches; a game set up but not played is removed.
+     */
     @Transactional
     public BalanceSeriesListResponse cancel(
         Long groupId,
@@ -195,11 +202,28 @@ public class BalanceSeriesService {
         if (series.getStatus() != BalanceSeriesStatus.IN_PROGRESS) {
             throw new MatchConflictException("진행 중인 시리즈만 취소할 수 있습니다.");
         }
+        if (!accessControlService.isAdminEmail(actorEmail)
+            && !startedWithoutResult(matchRepository.findByBalanceSeriesIdOrderBySeriesGameNumberAsc(seriesId), actorEmail)) {
+            throw new MatchEditForbiddenException("시리즈를 시작한 사람은 첫 결과를 넣기 전까지만 취소할 수 있습니다. 그 뒤에는 운영진에게 부탁해 주세요.");
+        }
         series.setStatus(BalanceSeriesStatus.CANCELLED);
         series.setFinishedAt(OffsetDateTime.now(clock));
         balanceSeriesProgressService.removeUnplayedGames(series);
         operationAuditLogService.recordBalanceSeriesCancelled(actorEmail, actorNickname, series.getId(), groupId);
-        return list(groupId, showMmr);
+        return list(groupId, actorEmail, showMmr);
+    }
+
+    // Game 1 keeps the email of whoever started the series until it has a result.
+    private boolean startedWithoutResult(List<Match> games, String email) {
+        String viewer = normalizeEmail(email);
+        return !viewer.isEmpty()
+            && !games.isEmpty()
+            && games.stream().allMatch(game -> game.getWinningTeam() == null)
+            && viewer.equals(normalizeEmail(games.getFirst().getCreatedByEmail()));
+    }
+
+    private String normalizeEmail(String email) {
+        return email == null ? "" : email.trim().toLowerCase(Locale.ROOT);
     }
 
     private List<Lineup> normalizeLineups(List<BalanceSeriesLineupRequest> lineups) {
@@ -253,7 +277,7 @@ public class BalanceSeriesService {
         return normalized;
     }
 
-    private List<BalanceSeriesResponse> toResponses(List<BalanceSeries> seriesList, boolean showMmr) {
+    private List<BalanceSeriesResponse> toResponses(List<BalanceSeries> seriesList, String viewerEmail, boolean showMmr) {
         if (seriesList.isEmpty()) {
             return List.of();
         }
@@ -262,7 +286,15 @@ public class BalanceSeriesService {
         for (Match game : matchRepository.findByBalanceSeriesIdInOrderBySeriesGameNumberAsc(seriesIds)) {
             gamesBySeries.computeIfAbsent(game.getBalanceSeriesId(), ignored -> new ArrayList<>()).add(game);
         }
-        List<Long> gameIds = gamesBySeries.values().stream().flatMap(List::stream).map(Match::getId).toList();
+        // Games whose turn has not come show the planned races, so their players are not read: the
+        // page asks again and again while a series runs.
+        List<Long> gameIds = gamesBySeries.values().stream()
+            .flatMap(games -> {
+                Match next = SeriesGameViews.nextGame(games);
+                return games.stream().filter(game -> game == next || game.getWinningTeam() != null);
+            })
+            .map(Match::getId)
+            .toList();
         Map<Long, Map<Long, MatchParticipant>> participantsByGame = new HashMap<>();
         if (!gameIds.isEmpty()) {
             for (MatchParticipant participant : matchParticipantRepository.findByMatchIdInWithPlayerAndMatch(gameIds)) {
@@ -316,21 +348,19 @@ public class BalanceSeriesService {
                     participantsByGame,
                     players
                 ),
-                nicknames.get(creatorEmails.get(series.getId()))
+                nicknames.get(creatorEmails.get(series.getId())),
+                series.getStatus() == BalanceSeriesStatus.IN_PROGRESS
+                    && startedWithoutResult(gamesBySeries.getOrDefault(series.getId(), List.of()), viewerEmail)
             ))
             .toList();
     }
 
     // The game still to be played says whom the series waits on; with none left, the last game does.
     private String currentCreatorEmail(List<Match> games) {
-        Match current = games.stream()
-            .filter(game -> game.getWinningTeam() == null)
-            .findFirst()
-            .orElseGet(() -> games.isEmpty() ? null : games.getLast());
-        if (current == null || current.getCreatedByEmail() == null || current.getCreatedByEmail().isBlank()) {
-            return null;
-        }
-        return current.getCreatedByEmail().trim().toLowerCase(Locale.ROOT);
+        Match next = SeriesGameViews.nextGame(games);
+        Match current = next != null || games.isEmpty() ? next : games.getLast();
+        String email = current == null ? "" : normalizeEmail(current.getCreatedByEmail());
+        return email.isEmpty() ? null : email;
     }
 
     private List<String> capabilities(List<Long> playerIds, Map<Long, Player> players) {

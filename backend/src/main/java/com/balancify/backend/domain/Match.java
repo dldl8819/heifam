@@ -90,6 +90,17 @@ public class Match {
     @Column(name = "balance_series_id")
     private Long balanceSeriesId;
 
+    // For a game of a multi-balance series, when its turn came: as the series started for game 1,
+    // with the result of the game before it for the others. Null while it waits for that result,
+    // and for every other match.
+    @Column(name = "series_ready_at")
+    private OffsetDateTime seriesReadyAt;
+
+    // A result entered outside a series while such results still moved ratings (V89, before
+    // 2026-12-12): it stays rated. Never set for a result entered since.
+    @Column(name = "rated_outside_series", nullable = false)
+    private boolean ratedOutsideSeries;
+
     // Set when an admin closes predictions early; otherwise they close a few minutes after creation.
     @Column(name = "predictions_closed_at")
     private OffsetDateTime predictionsClosedAt;
@@ -265,6 +276,22 @@ public class Match {
 
     public void setBalanceSeriesId(Long balanceSeriesId) {
         this.balanceSeriesId = balanceSeriesId;
+    }
+
+    public OffsetDateTime getSeriesReadyAt() {
+        return seriesReadyAt;
+    }
+
+    public void setSeriesReadyAt(OffsetDateTime seriesReadyAt) {
+        this.seriesReadyAt = seriesReadyAt;
+    }
+
+    public boolean isRatedOutsideSeries() {
+        return ratedOutsideSeries;
+    }
+
+    public void setRatedOutsideSeries(boolean ratedOutsideSeries) {
+        this.ratedOutsideSeries = ratedOutsideSeries;
     }
 
     public OffsetDateTime getPredictionsClosedAt() {

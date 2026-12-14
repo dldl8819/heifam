@@ -9,6 +9,7 @@ import com.balancify.backend.domain.MatchSource;
 import com.balancify.backend.domain.MatchStatus;
 import com.balancify.backend.domain.Player;
 import com.balancify.backend.repository.GroupRepository;
+import com.balancify.backend.repository.MatchParticipantBatchRepository;
 import com.balancify.backend.repository.MatchParticipantRepository;
 import com.balancify.backend.repository.MatchRepository;
 import com.balancify.backend.repository.PlayerRepository;
@@ -44,6 +45,7 @@ public class GroupMatchAdminService {
     private final PlayerRepository playerRepository;
     private final MatchRepository matchRepository;
     private final MatchParticipantRepository matchParticipantRepository;
+    private final MatchParticipantBatchRepository matchParticipantBatchRepository;
     private final NotificationService notificationService;
     private final long duplicateWindowMinutes;
 
@@ -52,6 +54,7 @@ public class GroupMatchAdminService {
         PlayerRepository playerRepository,
         MatchRepository matchRepository,
         MatchParticipantRepository matchParticipantRepository,
+        MatchParticipantBatchRepository matchParticipantBatchRepository,
         NotificationService notificationService,
         @Value("${balancify.match.confirm.duplicate-window-minutes:5}") long duplicateWindowMinutes
     ) {
@@ -59,6 +62,7 @@ public class GroupMatchAdminService {
         this.playerRepository = playerRepository;
         this.matchRepository = matchRepository;
         this.matchParticipantRepository = matchParticipantRepository;
+        this.matchParticipantBatchRepository = matchParticipantBatchRepository;
         this.notificationService = notificationService;
         this.duplicateWindowMinutes = Math.max(1, duplicateWindowMinutes);
     }
@@ -162,7 +166,7 @@ public class GroupMatchAdminService {
             null,
             raceComposition,
             DuplicateHandling.NONE,
-            new SeriesLink(seriesId, null, seriesGameNumber, false),
+            new SeriesLink(seriesId, null, seriesGameNumber, false, true),
             false,
             null,
             false
@@ -174,6 +178,8 @@ public class GroupMatchAdminService {
      * duplicate check: the same teams play up to three games in a row, each game number once.
      * With anyRaces (a random series) a team that cannot field the composition still plays it:
      * PlayerRacePolicy.assignClosest hands out the races, and the result can say who played what.
+     * A game that is not ready waits for the one before it: BalanceSeriesProgressService opens it,
+     * and its predictions, when its turn comes.
      */
     @Transactional
     public Match createBalanceSeriesGameMatch(
@@ -185,7 +191,8 @@ public class GroupMatchAdminService {
         Long balanceSeriesId,
         int seriesGameNumber,
         String createdByEmail,
-        boolean anyRaces
+        boolean anyRaces,
+        boolean ready
     ) {
         return createMatchInternal(
             groupId,
@@ -196,7 +203,7 @@ public class GroupMatchAdminService {
             null,
             raceComposition,
             DuplicateHandling.NONE,
-            new SeriesLink(null, balanceSeriesId, seriesGameNumber, anyRaces),
+            new SeriesLink(null, balanceSeriesId, seriesGameNumber, anyRaces, ready),
             false,
             createdByEmail,
             false
@@ -400,9 +407,10 @@ public class GroupMatchAdminService {
             }
         }
 
+        OffsetDateTime now = OffsetDateTime.now();
         Match match = new Match();
         match.setGroup(group);
-        match.setPlayedAt(OffsetDateTime.now());
+        match.setPlayedAt(now);
         match.setStatus(MatchStatus.CONFIRMED);
         match.setSource(normalizedSource);
         match.setTeamSize(normalizedTeamSize);
@@ -415,6 +423,9 @@ public class GroupMatchAdminService {
             match.setSeriesId(seriesLink.seriesId());
             match.setBalanceSeriesId(seriesLink.balanceSeriesId());
             match.setSeriesGameNumber(seriesLink.gameNumber());
+            if (seriesLink.balanceSeriesId() != null && seriesLink.ready()) {
+                match.setSeriesReadyAt(now);
+            }
         }
         Match savedMatch = matchRepository.save(match);
 
@@ -438,10 +449,17 @@ public class GroupMatchAdminService {
             ));
         }
 
-        matchParticipantRepository.saveAll(participants);
-        // A balanced match opens for predictions as it is created. A manual entry comes with its
-        // result, and so does a balanced one saved at the moment its result is entered.
-        if (normalizedSource == MatchSource.BALANCED && !resultFollows) {
+        if (seriesLink != null && seriesLink.balanceSeriesId() != null) {
+            matchParticipantBatchRepository.insertAll(participants);
+        } else {
+            matchParticipantRepository.saveAll(participants);
+        }
+        // A balanced match opens for predictions as it is created, a series game as its turn comes.
+        // A manual entry comes with its result, and so does a balanced one saved at the moment its
+        // result is entered.
+        if (normalizedSource == MatchSource.BALANCED
+            && !resultFollows
+            && (seriesLink == null || seriesLink.ready())) {
             notificationService.publishPredictionsOpen(group.getId(), savedMatch.getId(), normalizedTeamSize);
         }
         return new MatchCreationOutcome(savedMatch, false, false, null);
@@ -551,6 +569,13 @@ public class GroupMatchAdminService {
 
     // The series a game belongs to: a tournament series or a multi-balance series, and its game number.
     // anyRaces: the composition is played whatever the players can play (a random multi-balance series).
-    private record SeriesLink(Long seriesId, Long balanceSeriesId, Integer gameNumber, boolean anyRaces) {
+    // ready: it is the series' game to play now, not one waiting for an earlier game's result.
+    private record SeriesLink(
+        Long seriesId,
+        Long balanceSeriesId,
+        Integer gameNumber,
+        boolean anyRaces,
+        boolean ready
+    ) {
     }
 }

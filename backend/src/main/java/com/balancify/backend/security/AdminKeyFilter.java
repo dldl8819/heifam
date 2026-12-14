@@ -264,7 +264,8 @@ public class AdminKeyFilter extends OncePerRequestFilter {
             PathPatternParser.defaultInstance.parse("/api/notifications/push-subscriptions/remove"),
             AuthType.SERVICE_ACCESS
         ),
-        // Members run multi-balance series; cancelling one stays with admins, as BalanceSeriesController checks.
+        // Members run multi-balance series; who may cancel one (admins, or whoever started it before
+        // its first result) is checked by BalanceSeriesService.
         new ProtectedRoute(
             "GET",
             PathPatternParser.defaultInstance.parse("/api/groups/{groupId}/balance-series"),
@@ -278,7 +279,7 @@ public class AdminKeyFilter extends OncePerRequestFilter {
         new ProtectedRoute(
             "POST",
             PathPatternParser.defaultInstance.parse("/api/groups/{groupId}/balance-series/{seriesId}/cancel"),
-            AuthType.ADMIN_EMAIL
+            AuthType.SERVICE_ACCESS
         ),
         // Team tournaments are tried out by admins first; TeamTournamentController checks the same.
         new ProtectedRoute(

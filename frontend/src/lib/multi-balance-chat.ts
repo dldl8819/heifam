@@ -1,3 +1,4 @@
+import { seriesCompositions, seriesTeamNumber } from '@/lib/balance-series'
 import type { BalancePlayerInput, BalanceSeries, MultiBalanceMatch, MultiBalanceResponse } from '@/types/api'
 
 function formatPlayerForChat(player: BalancePlayerInput): string {
@@ -22,19 +23,18 @@ export function formatMultiBalanceMatchChatText(
   return `${homeTeamNumber}팀: ${homeTeam} / ${awayTeamNumber}팀: ${awayTeam}${compositionText}`
 }
 
-/** The whole result for a group chat: every match on its own line, then whoever is left waiting. */
+/**
+ * The whole result for a group chat: every match on its own line, then whoever is left waiting.
+ * The races are the ones of the series the match is played as, by match number. A match without a
+ * series has none yet: they are drawn when it starts.
+ */
 export function formatMultiBalanceChatText(
   result: MultiBalanceResponse,
   startedCompositions: Record<number, string[]> = {},
 ): string {
   const lines = result.matches.map(
-    (match, matchIndex) => {
-      const plannedCompositions = match.seriesPlan?.games
-        ?.map((game) => game.raceComposition)
-        .filter((composition): composition is NonNullable<typeof composition> => typeof composition === 'string') ?? []
-      const compositions = startedCompositions[match.matchNumber] ?? plannedCompositions
-      return `경기${match.matchNumber} ${formatMultiBalanceMatchChatText(match, matchIndex, compositions)}`
-    },
+    (match, matchIndex) =>
+      `경기${match.matchNumber} ${formatMultiBalanceMatchChatText(match, matchIndex, startedCompositions[match.matchNumber])}`,
   )
   if (result.waitingPlayers.length > 0) {
     lines.push(`대기: ${result.waitingPlayers.map((player) => player.nickname).join(', ')}`)
@@ -46,13 +46,7 @@ export function formatMultiBalanceChatText(
 export function formatBalanceSeriesChatText(series: BalanceSeries): string {
   const home = series.homePlayers.map((player) => player.nickname ?? '-').join(', ')
   const away = series.awayPlayers.map((player) => player.nickname ?? '-').join(', ')
-  const compositions = series.games
-    .map((game) => game.raceComposition)
-    .filter((composition): composition is NonNullable<typeof composition> => typeof composition === 'string')
+  const compositions = seriesCompositions(series)
   const compositionText = compositions.length > 0 ? ` / ${compositions.join(', ')}` : ''
-  return `${seriesTeamNumberForChat(series, 'HOME')}팀: ${home} / ${seriesTeamNumberForChat(series, 'AWAY')}팀: ${away}${compositionText}`
-}
-
-function seriesTeamNumberForChat(series: BalanceSeries, side: 'HOME' | 'AWAY'): number {
-  return side === 'HOME' ? series.homeTeamNumber ?? 1 : series.awayTeamNumber ?? 2
+  return `${seriesTeamNumber(series, 'HOME')}팀: ${home} / ${seriesTeamNumber(series, 'AWAY')}팀: ${away}${compositionText}`
 }

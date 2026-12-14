@@ -7,6 +7,7 @@ import com.balancify.backend.security.MmrAccessRequestResolver;
 import com.balancify.backend.service.AccessControlService;
 import com.balancify.backend.service.BalanceSeriesService;
 import com.balancify.backend.service.exception.MatchConflictException;
+import com.balancify.backend.service.exception.MatchEditForbiddenException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.NoSuchElementException;
 import java.util.function.Supplier;
@@ -21,7 +22,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Series played after a multi-balance. Members list and start them (ServiceAccessFilter keeps the
- * rest out); cancelling one is for admins. Games are recorded through the usual match result API.
+ * rest out), and take back one they started until it has a result; admins cancel any
+ * (BalanceSeriesService.cancel). Games are recorded through the usual match result API.
  */
 @RestController
 @RequestMapping("/api/groups/{groupId}/balance-series")
@@ -46,8 +48,8 @@ public class BalanceSeriesController {
 
     @GetMapping
     public BalanceSeriesListResponse list(@PathVariable Long groupId, HttpServletRequest request) {
-        requireEmail(request);
-        return balanceSeriesService.list(groupId, mmrAccessRequestResolver.canViewMmr(request));
+        String requestEmail = requireEmail(request);
+        return balanceSeriesService.list(groupId, requestEmail, mmrAccessRequestResolver.canViewMmr(request));
     }
 
     @PostMapping
@@ -75,7 +77,7 @@ public class BalanceSeriesController {
         @PathVariable Long seriesId,
         HttpServletRequest request
     ) {
-        String requestEmail = requireAdmin(request);
+        String requestEmail = requireEmail(request);
         return handle(() -> balanceSeriesService.cancel(
             groupId,
             seriesId,
@@ -93,14 +95,6 @@ public class BalanceSeriesController {
         return requestEmail;
     }
 
-    private String requireAdmin(HttpServletRequest request) {
-        String requestEmail = requireEmail(request);
-        if (!accessControlService.isAdminEmail(requestEmail)) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Admin role required");
-        }
-        return requestEmail;
-    }
-
     private String resolveNickname(String email) {
         String nickname = accessControlService.resolveAccessProfile(email).nickname();
         return nickname == null || nickname.isBlank() ? null : nickname.trim();
@@ -111,6 +105,8 @@ public class BalanceSeriesController {
             return action.get();
         } catch (MatchConflictException exception) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, exception.getMessage(), exception);
+        } catch (MatchEditForbiddenException exception) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, exception.getMessage(), exception);
         } catch (NoSuchElementException exception) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, exception.getMessage(), exception);
         } catch (IllegalArgumentException exception) {

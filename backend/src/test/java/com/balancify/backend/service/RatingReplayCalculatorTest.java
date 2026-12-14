@@ -177,6 +177,32 @@ class RatingReplayCalculatorTest {
     }
 
     @Test
+    void replayRatesAResultFromOutsideASeriesOnlyWhenItWasRatedThen() {
+        RatingReplayCalculator calculator = new RatingReplayCalculator(36, 800, 300, 900, 0.6, 0.7);
+        ReplayFixture fixture = standardFixture();
+        // Match 1 is a single game from before only series were rated, match 2 one entered since.
+        fixture.match1().setBalanceSeriesId(null);
+        fixture.match1().setRatedOutsideSeries(true);
+        fixture.match2().setBalanceSeriesId(null);
+        Player unplaced = fixture.players().getLast();
+        unplaced.setTier("UNASSIGNED");
+
+        RatingReplayPlan both = calculator.calculate(
+            fixture.players(), List.of(fixture.match1(), fixture.match2()), fixture.participantsByMatchId()
+        );
+        assertThat(deltaForPlayer(both, fixture.match1().getId(), 1L)).isPositive();
+        assertThat(deltaForPlayer(both, fixture.match2().getId(), 1L)).isZero();
+
+        // The unrated one still places a player without a tier, as entering its result does.
+        RatingReplayPlan unratedOnly = calculator.calculate(
+            fixture.players(), List.of(fixture.match2()), fixture.participantsByMatchId()
+        );
+        assertThat(unratedOnly.players()).filteredOn(result -> result.playerId().equals(unplaced.getId()))
+            .singleElement()
+            .satisfies(result -> assertThat(result.toString()).doesNotContain("UNASSIGNED"));
+    }
+
+    @Test
     void replayLeavesMmrUnchangedForTwoVsTwoMatch() {
         RatingReplayCalculator calculator = new RatingReplayCalculator(36, 800, 300, 900, 0.6, 0.7);
         Group group = new Group();

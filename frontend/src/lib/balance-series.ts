@@ -1,6 +1,9 @@
+import { unassignedNicknames } from '@/lib/unassigned-players'
 import type {
   BalancePlayerInput,
+  BalancePlayerOption,
   BalanceSeries,
+  RaceComposition,
   TeamSide,
   BalanceSeriesLineup,
   MultiBalanceMatch,
@@ -43,6 +46,98 @@ export function buildSeriesLineups(
     })
   }
   return lineups.length > 0 ? lineups : null
+}
+
+/** Why the matches of a result cannot be started as series; null when they can. */
+export type SeriesStartBlock =
+  | { reason: 'missingPlayers' }
+  | { reason: 'unassigned'; nicknames: string[] }
+  | { reason: 'unplannable'; matchNumber: number }
+
+/**
+ * Checked before a result starts as series, so the page says what is in the way: a player without
+ * an id, one whose tier is still to be set, or a 2:2 match whose teams share no race composition
+ * (a 3:3 one draws its games whatever its players can play).
+ */
+export function seriesStartBlock(
+  matches: MultiBalanceMatch[],
+  players: ReadonlyArray<BalancePlayerOption>,
+): SeriesStartBlock | null {
+  if (!buildSeriesLineups(matches)) {
+    return { reason: 'missingPlayers' }
+  }
+  const nicknames = unassignedNicknames(
+    matches.flatMap((match) => [...match.homeTeam, ...match.awayTeam]).map((player) => player.playerId),
+    players,
+  )
+  if (nicknames.length > 0) {
+    return { reason: 'unassigned', nicknames }
+  }
+  const unplannable = matches.find((match) => chosenSeriesFormat(match) === null)
+  return unplannable ? { reason: 'unplannable', matchNumber: unplannable.matchNumber } : null
+}
+
+/** The series a match of the result is played as, with the races of its games. */
+export type StartedSeries = {
+  seriesId: number
+  compositions: RaceComposition[]
+}
+
+export function seriesCompositions(series: BalanceSeries): RaceComposition[] {
+  return series.games
+    .map((game) => game.raceComposition)
+    .filter((composition): composition is RaceComposition => composition !== null)
+}
+
+/**
+ * Which series each match of the result is played as, by match number. A running series of the same
+ * two teams is the match's; match numbers alone say nothing, as every multi-balance of the day
+ * counts from 1. One found before is kept once it is over, with its races as they are now.
+ */
+export function startedSeriesByMatch(
+  matches: MultiBalanceMatch[],
+  seriesList: BalanceSeries[],
+  remembered: Record<number, StartedSeries> = {},
+): Record<number, StartedSeries> {
+  const started: Record<number, StartedSeries> = {}
+  for (const match of matches) {
+    const before = remembered[match.matchNumber]
+    const series =
+      seriesList.find((item) => item.status === 'IN_PROGRESS' && playsMatch(item, match)) ??
+      seriesList.find((item) => item.seriesId === before?.seriesId)
+    if (series) {
+      started[match.matchNumber] = { seriesId: series.seriesId, compositions: seriesCompositions(series) }
+    } else if (before) {
+      started[match.matchNumber] = before
+    }
+  }
+  return started
+}
+
+function playsMatch(series: BalanceSeries, match: MultiBalanceMatch): boolean {
+  return (
+    samePlayers(series.homePlayers, match.homeTeam) && samePlayers(series.awayPlayers, match.awayTeam)
+  )
+}
+
+function samePlayers(team: TournamentPlayer[], planned: BalancePlayerInput[]): boolean {
+  const ids = new Set(team.map((player) => player.playerId))
+  return (
+    planned.length > 0 &&
+    team.length === planned.length &&
+    planned.every((player) => typeof player.playerId === 'number' && ids.has(player.playerId))
+  )
+}
+
+/** Whether the reader plays in a series or is the one it is waiting on for its next result. */
+export function isOwnSeries(series: BalanceSeries, nickname: string | null | undefined): boolean {
+  const own = nickname?.trim().toLowerCase() ?? ''
+  return (
+    own.length > 0 &&
+    [series.createdByNickname, ...[...series.homePlayers, ...series.awayPlayers].map((player) => player.nickname)].some(
+      (name) => name?.trim().toLowerCase() === own,
+    )
+  )
 }
 
 /**

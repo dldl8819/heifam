@@ -32,13 +32,15 @@ public interface MatchRepository extends JpaRepository<Match, Long>, JpaSpecific
 
     List<Match> findByBalanceSeriesIdInOrderBySeriesGameNumberAsc(Collection<Long> balanceSeriesIds);
 
-    // Matches set up but not played yet: the ones a prediction can be about.
+    // Matches set up but not played yet: the ones a prediction can be about. A series game whose
+    // turn has not come is left out.
     @Query("""
         select m
         from Match m
         where m.group.id = :groupId
           and m.status = com.balancify.backend.domain.MatchStatus.CONFIRMED
           and m.winningTeam is null
+          and (m.balanceSeriesId is null or m.seriesReadyAt is not null)
           and m.createdAt >= :fromInclusive
         order by m.createdAt desc, m.id desc
         """)

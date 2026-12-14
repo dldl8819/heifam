@@ -91,7 +91,8 @@ class RatingReplayCalculator {
             }
 
             int teamSize = resolveRequiredTeamSize(match, participants);
-            boolean ratingAffecting = RankedMatchPolicy.affectsRating(teamSize, match.getBalanceSeriesId() != null);
+            boolean ratingAffecting = RankedMatchPolicy.affectsRating(match, teamSize);
+            boolean placesUnassigned = RankedMatchPolicy.hasRatedTeamSize(teamSize);
             // A series game that does not decide its series is replayed with no change (BalanceSeriesRatingPolicy).
             boolean movesRatings = ratingAffecting && !unratedMatchIds.contains(match.getId());
             List<MatchParticipant> homeParticipants = participants.stream()
@@ -136,7 +137,9 @@ class RatingReplayCalculator {
                     : 0;
                 int afterMmr = beforeMmr + rawDelta;
                 int delta = afterMmr - beforeMmr;
+                // As the live path: an unrated 3v3 result still places a player without a tier.
                 String nextTier = ratingAffecting
+                    || (placesUnassigned && PlayerTierPolicy.isUnassigned(state.currentTier()))
                     ? PlayerTierPolicy.resolveTierForRankedMatch(state.currentTier(), afterMmr)
                     : state.currentTier();
 

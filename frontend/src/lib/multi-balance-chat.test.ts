@@ -73,6 +73,25 @@ describe('multi-balance chat text', () => {
     )
   })
 
+  it('leaves the races out of a match whose series has not started, as they are drawn then', () => {
+    const planned = match(1, ['YOUR_USERNAME_1'], ['YOUR_USERNAME_2'], {
+      seriesPlan: { format: 'MIXED_THREE', games: [{ gameNumber: 1, raceComposition: 'PPP', homeRaces: null, awayRaces: null }] },
+    })
+    const result: MultiBalanceResponse = {
+      balanceMode: 'MMR_FIRST',
+      totalPlayers: 4,
+      assignedPlayers: 4,
+      waitingPlayers: [],
+      matchCount: 2,
+      matches: [planned, match(2, ['YOUR_USERNAME_3'], ['YOUR_USERNAME_4'])],
+    }
+
+    expect(formatMultiBalanceChatText(result, { 2: ['PPT', 'PPP', 'PTZ'] }).split('\n')).toEqual([
+      '경기1 1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2',
+      '경기2 3팀: YOUR_USERNAME_3 / 4팀: YOUR_USERNAME_4 / PPT, PPP, PTZ',
+    ])
+  })
+
   it('lists every match on its own line and then the players left waiting', () => {
     const result: MultiBalanceResponse = {
       balanceMode: 'MMR_FIRST',
