@@ -2839,12 +2839,14 @@ class AdminKeyFilterTest {
     }
 
     @Test
-    void letsMembersRunMultiBalanceSeriesButOnlyAdminsCancelThem() throws Exception {
-        when(balanceSeriesService.list(eq(1L), anyBoolean())).thenReturn(new BalanceSeriesListResponse(List.of()));
+    void letsMembersRunMultiBalanceSeriesAndLeavesWhoMayCancelOneToTheService() throws Exception {
+        when(balanceSeriesService.list(eq(1L), any(), anyBoolean())).thenReturn(new BalanceSeriesListResponse(List.of()));
         when(balanceSeriesService.start(eq(1L), any(), eq("member@hei.gg"), any(), anyBoolean()))
             .thenReturn(new BalanceSeriesListResponse(List.of()));
-        when(balanceSeriesService.cancel(eq(1L), eq(5L), eq("admin@hei.gg"), any(), anyBoolean()))
+        when(balanceSeriesService.cancel(eq(1L), eq(5L), any(), any(), anyBoolean()))
             .thenReturn(new BalanceSeriesListResponse(List.of()));
+        when(balanceSeriesService.cancel(eq(1L), eq(6L), eq("member@hei.gg"), any(), anyBoolean()))
+            .thenThrow(new MatchEditForbiddenException("not yours"));
         String lineup = "{\"lineups\":[{\"homePlayerIds\":[1,2,3],\"awayPlayerIds\":[4,5,6]}]}";
 
         mockMvc
@@ -2864,13 +2866,20 @@ class AdminKeyFilterTest {
             .andExpect(status().isForbidden());
         mockMvc
             .perform(post("/api/groups/1/balance-series/5/cancel").header("X-USER-EMAIL", "member@hei.gg"))
+            .andExpect(status().isOk());
+        mockMvc
+            .perform(post("/api/groups/1/balance-series/6/cancel").header("X-USER-EMAIL", "member@hei.gg"))
+            .andExpect(status().isForbidden());
+        mockMvc
+            .perform(post("/api/groups/1/balance-series/5/cancel").header("X-USER-EMAIL", "blocked@hei.gg"))
             .andExpect(status().isForbidden());
         mockMvc
             .perform(post("/api/groups/1/balance-series/5/cancel").header("X-USER-EMAIL", "admin@hei.gg"))
             .andExpect(status().isOk());
 
         verify(balanceSeriesService).start(eq(1L), any(), eq("member@hei.gg"), any(), anyBoolean());
-        verify(balanceSeriesService, never()).cancel(any(), any(), eq("member@hei.gg"), any(), anyBoolean());
+        verify(balanceSeriesService).list(eq(1L), eq("member@hei.gg"), anyBoolean());
+        verify(balanceSeriesService, never()).cancel(any(), any(), eq("blocked@hei.gg"), any(), anyBoolean());
     }
 
     @Test

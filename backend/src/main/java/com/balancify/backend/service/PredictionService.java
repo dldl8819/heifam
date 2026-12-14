@@ -314,7 +314,7 @@ public class PredictionService {
             state,
             match.getRaceComposition(),
             match.getSeriesGameNumber(),
-            match.getCreatedAt(),
+            openedAt(match) == null ? match.getCreatedAt() : openedAt(match),
             closesAt(match),
             players(participants, TEAM_HOME),
             players(participants, TEAM_AWAY),
@@ -356,15 +356,23 @@ public class PredictionService {
     }
 
     boolean isOpen(Match match, OffsetDateTime now) {
+        OffsetDateTime openedAt = openedAt(match);
         return match.getStatus() == MatchStatus.CONFIRMED
             && match.getWinningTeam() == null
             && match.getPredictionsClosedAt() == null
-            && match.getCreatedAt() != null
-            && now.isBefore(match.getCreatedAt().plusMinutes(windowMinutes));
+            && openedAt != null
+            && now.isBefore(openedAt.plusMinutes(windowMinutes));
+    }
+
+    // Predictions open as a match is set up. The games of a multi-balance series are all set up at
+    // its start and open one by one, each when its turn comes; null before that.
+    private OffsetDateTime openedAt(Match match) {
+        return match.getBalanceSeriesId() == null ? match.getCreatedAt() : match.getSeriesReadyAt();
     }
 
     private OffsetDateTime closesAt(Match match) {
-        OffsetDateTime natural = match.getCreatedAt() == null ? null : match.getCreatedAt().plusMinutes(windowMinutes);
+        OffsetDateTime openedAt = openedAt(match);
+        OffsetDateTime natural = openedAt == null ? null : openedAt.plusMinutes(windowMinutes);
         OffsetDateTime closedAt = match.getPredictionsClosedAt();
         if (closedAt != null && (natural == null || closedAt.isBefore(natural))) {
             return closedAt;

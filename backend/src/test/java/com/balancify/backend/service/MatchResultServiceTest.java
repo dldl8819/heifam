@@ -1558,7 +1558,44 @@ class MatchResultServiceTest {
             matchResultService.processMatchResult(matchId, new MatchResultRequest("HOME"), "admin@example.com", "Admin", false);
 
             assertThat(match.getWinningTeam()).isEqualTo("HOME");
-            assertThat(participants.get(3).getPlayer().getTier()).isEqualTo("UNASSIGNED");
+            // Their MMR places them, though the game itself moves nobody's.
+            assertThat(participants.get(3).getPlayer().getTier()).isNotEqualTo("UNASSIGNED");
+            assertThat(participants).extracting(MatchParticipant::getMmrDelta).containsOnly(0);
+        }
+    }
+
+    @Test
+    void correctsTheWinnerOfAResultFromBeforeSeriesOnlyRatingsWithItsMmr() {
+        for (long matchId : new long[] {35L, 36L}) {
+            Match match = new Match();
+            match.setId(matchId);
+            match.setStatus(MatchStatus.COMPLETED);
+            match.setWinningTeam("HOME");
+            match.setTeamSize(3);
+            match.setRatedOutsideSeries(matchId == 35L);
+            List<MatchParticipant> participants = buildParticipants(match);
+            for (MatchParticipant participant : participants) {
+                int delta = "HOME".equals(participant.getTeam()) ? 10 : -10;
+                participant.setMmrBefore(participant.getPlayer().getMmr());
+                participant.setMmrAfter(participant.getPlayer().getMmr() + delta);
+                participant.setMmrDelta(delta);
+                participant.getPlayer().applyRankedMmr(participant.getPlayer().getMmr() + delta);
+            }
+            int before = participants.getFirst().getMmrBefore();
+            when(matchRepository.findByIdForUpdate(matchId)).thenReturn(Optional.of(match));
+            when(matchParticipantRepository.findByMatchIdWithPlayerAndMatch(matchId)).thenReturn(participants);
+            lenient().when(mmrHistoryRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+            matchResultService.processMatchResult(matchId, new MatchResultRequest("AWAY"), "admin@example.com", "Admin", true);
+
+            // A marked result swaps its change over; one entered since takes back a change it should not have.
+            int change = participants.getFirst().getMmrDelta();
+            if (matchId == 35L) {
+                assertThat(change).isNegative();
+            } else {
+                assertThat(change).isZero();
+            }
+            assertThat(participants.getFirst().getPlayer().getMmr()).isEqualTo(before + change);
         }
     }
 

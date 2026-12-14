@@ -8,10 +8,25 @@ class RankedMatchPolicyTest {
 
     @Test
     void ratesOnlyFullTeamGamesInMultiBalanceSeries() {
-        assertThat(RankedMatchPolicy.affectsRating(3, true)).isTrue();
-        assertThat(RankedMatchPolicy.affectsRating(2, true)).isFalse();
-        assertThat(RankedMatchPolicy.affectsRating(3, false)).isFalse();
-        assertThat(RankedMatchPolicy.affectsRating(null, true)).isFalse();
+        Match seriesGame = new Match();
+        seriesGame.setBalanceSeriesId(5L);
+        assertThat(RankedMatchPolicy.affectsRating(seriesGame, 3)).isTrue();
+        assertThat(RankedMatchPolicy.affectsRating(seriesGame, 2)).isFalse();
+        assertThat(RankedMatchPolicy.affectsRating(seriesGame, null)).isFalse();
+
+        assertThat(RankedMatchPolicy.affectsRating(new Match(), 3)).isFalse();
+        Match tournamentGame = new Match();
+        tournamentGame.setSeriesId(7L);
+        assertThat(RankedMatchPolicy.affectsRating(tournamentGame, 3)).isFalse();
+    }
+
+    @Test
+    void keepsRatingAResultFromWhenMatchesOutsideASeriesWereRated() {
+        Match earlier = new Match();
+        earlier.setRatedOutsideSeries(true);
+
+        assertThat(RankedMatchPolicy.affectsRating(earlier, 3)).isTrue();
+        assertThat(RankedMatchPolicy.affectsRating(earlier, 2)).isFalse();
     }
 
     @Test

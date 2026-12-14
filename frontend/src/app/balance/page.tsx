@@ -5,11 +5,17 @@ import { useAdminAuth } from '@/lib/admin-auth'
 import { apiClient } from '@/lib/api'
 import { BalanceModeSwitch } from '@/components/balance-mode-switch'
 import { BalanceSeriesBoard } from '@/components/balance-series-board'
-import { BalanceSeriesGameEditor } from '@/components/balance-series-game-editor'
+import { OwnBalanceSeries } from '@/components/own-balance-series'
 import { TierParticipantBoard } from '@/components/tier-participant-board'
 import { Alert, AlertContent, AlertDescription, AlertIcon, AlertTitle } from '@/components/ui/alert'
 import {
   buildSeriesLineups,
+  isOwnSeries,
+  orderBoardSeries,
+  seriesStartBlock,
+  startedSeriesByMatch,
+  type SeriesStartBlock,
+  type StartedSeries,
 } from '@/lib/balance-series'
 import { copyTextWithFallback } from '@/lib/clipboard'
 import { formatMultiBalanceChatText } from '@/lib/multi-balance-chat'
@@ -20,8 +26,7 @@ import { recallPageState, rememberPageState } from '@/lib/page-memory'
 import { revealBelowSiteHeader } from '@/lib/reveal-below-header'
 import { buildMultiBalanceRequestPayload, DEFAULT_MULTI_BALANCE_MODE } from '@/lib/multi-balance-mode'
 import { useParticipantSelection } from '@/lib/use-participant-selection'
-import { unassignedNicknames } from '@/lib/unassigned-players'
-import type { BalancePlayerInput, BalanceSeries, MultiBalanceResponse } from '@/types/api'
+import type { BalancePlayerInput, BalanceSeries, MultiBalanceMatch, MultiBalanceResponse } from '@/types/api'
 
 const TEMP_GROUP_ID = 1
 const MINIMUM_SELECTION_SLOTS = 4
@@ -97,14 +102,24 @@ function buildDisplayTeams(result: MultiBalanceResponse): MultiBalanceDisplayTea
   ])
 }
 
+function seriesBlockMessage(block: SeriesStartBlock): string {
+  switch (block.reason) {
+    case 'missingPlayers':
+      return t('balanceSeries.plan.missingPlayers')
+    case 'unassigned':
+      return t('balanceSeries.plan.unassignedBlocked', { players: block.nicknames.join(', ') })
+    case 'unplannable':
+      return t('balanceSeries.plan.unavailable', { number: block.matchNumber })
+  }
+}
+
 const MULTI_BALANCE_MEMORY_KEY = 'balance.multi'
 const MULTI_BALANCE_SLOTS_MEMORY_KEY = 'balance.multi.slots'
 
 // What the page holds while the member visits another menu (lib/page-memory: in memory only).
 type MultiBalancePageMemory = {
   result: MultiBalanceResponse | null
-  seriesStarted: boolean
-  startedCompositions?: Record<number, string[]>
+  startedSeries: Record<number, StartedSeries>
 }
 
 export default function MultiBalancePage() {
@@ -120,38 +135,36 @@ export default function MultiBalancePage() {
   const [result, setResult] = useState<MultiBalanceResponse | null>(recalled?.result ?? null)
   const balanceMode = DEFAULT_MULTI_BALANCE_MODE
   const [startingSeries, setStartingSeries] = useState<boolean>(false)
-  const [seriesStarted, setSeriesStarted] = useState<boolean>(recalled?.seriesStarted ?? false)
-  const [startedCompositions, setStartedCompositions] = useState<Record<number, string[]>>(
-    () => recalled?.startedCompositions ?? {},
+  // The series this result was started as, kept so its races are still known once one is over.
+  const [rememberedSeries, setRememberedSeries] = useState<Record<number, StartedSeries>>(
+    () => recalled?.startedSeries ?? {},
   )
   const [seriesError, setSeriesError] = useState<string | null>(null)
   const [seriesRefreshSignal, setSeriesRefreshSignal] = useState<number>(0)
   const [seriesList, setSeriesList] = useState<BalanceSeries[]>([])
+  const startedSeries = useMemo(
+    () => (result ? startedSeriesByMatch(result.matches, seriesList, rememberedSeries) : {}),
+    [result, seriesList, rememberedSeries],
+  )
+  // For the list the board reads later, which says which series this result is played as.
+  const matchesRef = useRef<MultiBalanceMatch[]>(result?.matches ?? [])
   useEffect(() => {
-    rememberPageState<MultiBalancePageMemory>(MULTI_BALANCE_MEMORY_KEY, {
-      result,
-      seriesStarted,
-      startedCompositions,
-    })
-  }, [result, seriesStarted, startedCompositions])
+    matchesRef.current = result?.matches ?? []
+    rememberPageState<MultiBalancePageMemory>(MULTI_BALANCE_MEMORY_KEY, { result, startedSeries })
+  }, [result, startedSeries])
   // What was copied last: the whole result, or one match by its number.
   const [copied, setCopied] = useState<'all' | number | null>(null)
   const [copyFailed, setCopyFailed] = useState<boolean>(false)
   const resultRef = useRef<HTMLElement>(null)
   // Set when 팀 편성 생성 gets its result, so only a new result is scrolled to, not one recalled.
   const revealResultRef = useRef<boolean>(false)
-  const seriesBoardRef = useRef<HTMLDivElement>(null)
-  // Set when series start, to bring 진행 중인 시리즈 into view.
-  const revealSeriesBoardRef = useRef<boolean>(false)
   const clearResult = () => {
     setSubmitError(null)
     setResult(null)
     setCopied(null)
     setCopyFailed(false)
-    setSeriesStarted(false)
-    setStartedCompositions({})
+    setRememberedSeries({})
     setSeriesError(null)
-    setSeriesList([])
   }
   const {
     players,
@@ -171,7 +184,7 @@ export default function MultiBalancePage() {
     memoryKey: MULTI_BALANCE_SLOTS_MEMORY_KEY,
   })
 
-  const canSubmit = selectedIds.length >= 4 && !submitting && !playersLoading
+  const canSubmit = selectedIds.length >= 4 && !submitting && !startingSeries && !playersLoading
 
   const validationMessage =
     selectedIds.length === 0
@@ -180,9 +193,30 @@ export default function MultiBalancePage() {
         ? t('multiBalance.validation.minimumFour')
         : null
   const displayTeams = useMemo(() => (result ? buildDisplayTeams(result) : []), [result])
+  // A list asked for just before a cancel may still come in after it, with the series running.
+  const cancelledIdsRef = useRef<Set<number>>(new Set())
   const handleSeriesListChange = useCallback((nextSeries: BalanceSeries[]) => {
-    setSeriesList(nextSeries)
+    const current = nextSeries.filter((series) => !cancelledIdsRef.current.has(series.seriesId))
+    setSeriesList(current)
+    setRememberedSeries((previous) => startedSeriesByMatch(matchesRef.current, current, previous))
   }, [])
+  const refreshSeries = () => setSeriesRefreshSignal((previous) => previous + 1)
+  const handleSeriesCancelled = (seriesId: number) => {
+    cancelledIdsRef.current.add(seriesId)
+    setSeriesList((previous) => previous.filter((series) => series.seriesId !== seriesId))
+    setRememberedSeries(
+      Object.fromEntries(Object.entries(startedSeries).filter(([, started]) => started.seriesId !== seriesId)),
+    )
+    setSeriesError(null)
+    refreshSeries()
+  }
+  const ownRunningSeries = seriesList.filter(
+    (series) => series.status === 'IN_PROGRESS' && isOwnSeries(series, nickname),
+  )
+  // The races copied with a result are the ones its series plays, as they are now.
+  const copiedCompositions = Object.fromEntries(
+    Object.entries(startedSeries).map(([matchNumber, started]) => [matchNumber, started.compositions]),
+  )
 
   const handleResetSelection = () => {
     resetSelection()
@@ -205,7 +239,7 @@ export default function MultiBalancePage() {
       )
       revealResultRef.current = true
       setResult(response)
-      await startSeriesAutomatically(response)
+      await startSeries(response)
     } catch (error) {
       if (error instanceof Error && error.message.trim().length > 0) {
         setSubmitError(`${t('multiBalance.generateError')} (${error.message})`)
@@ -226,14 +260,6 @@ export default function MultiBalancePage() {
   }, [result])
 
   useEffect(() => {
-    if (!revealSeriesBoardRef.current || !seriesBoardRef.current) {
-      return
-    }
-    revealSeriesBoardRef.current = false
-    revealBelowSiteHeader(seriesBoardRef.current)
-  }, [seriesRefreshSignal])
-
-  useEffect(() => {
     if (copied === null) {
       return
     }
@@ -252,61 +278,41 @@ export default function MultiBalancePage() {
     }
   }
 
-  const saveStartedSeriesCompositions = (seriesList: {
-    series: Array<{ matchNumber: number | null; games: Array<{ raceComposition: string | null }> }>
-  }) => {
-    const compositions: Record<number, string[]> = {}
-    for (const series of seriesList.series) {
-      if (series.matchNumber === null) continue
-      const games = series.games
-        .map((game) => game.raceComposition)
-        .filter((composition): composition is NonNullable<typeof composition> => typeof composition === 'string')
-      if (games.length > 0) compositions[series.matchNumber] = games
+  // A result starts as series as soon as it is made; what keeps it from starting is said above the
+  // teams, with a button to try again (a tier set meanwhile, an earlier series cancelled).
+  const startSeries = async (nextResult: MultiBalanceResponse): Promise<void> => {
+    if (nextResult.matches.length === 0) {
+      return
     }
-    setStartedCompositions(compositions)
-  }
-
-  const normalizedNickname = nickname?.trim().toLowerCase() ?? ''
-  const ownRunningSeries = seriesList.filter((series) => {
-    if (series.status !== 'IN_PROGRESS' || normalizedNickname.length === 0) return false
-    return series.createdByNickname?.trim().toLowerCase() === normalizedNickname ||
-      [...series.homePlayers, ...series.awayPlayers].some(
-        (player) => player.nickname?.trim().toLowerCase() === normalizedNickname,
-      )
-  })
-
-  const startSeriesAutomatically = async (nextResult: MultiBalanceResponse): Promise<boolean> => {
-    if (nextResult.matches.length === 0 || nextResult.matches.some((match) => match.teamSize !== 3)) {
-      return false
-    }
-    const nextLineups = buildSeriesLineups(nextResult.matches, {})
-    const nextUnassigned = unassignedNicknames(
-      nextResult.matches.flatMap((match) => [...match.homeTeam, ...match.awayTeam]).map((player) => player.playerId),
-      players,
-    )
-    if (!nextLineups || nextUnassigned.length > 0) {
-      return false
+    const block = seriesStartBlock(nextResult.matches, players)
+    const lineups = buildSeriesLineups(nextResult.matches)
+    if (block || !lineups) {
+      setSeriesError(seriesBlockMessage(block ?? { reason: 'missingPlayers' }))
+      return
     }
     setStartingSeries(true)
     setSeriesError(null)
     try {
-      const response = await apiClient.startBalanceSeries(TEMP_GROUP_ID, nextLineups)
-      saveStartedSeriesCompositions(response)
-      setSeriesStarted(true)
-      revealSeriesBoardRef.current = true
-      setSeriesRefreshSignal((previous) => previous + 1)
-      return true
+      const response = await apiClient.startBalanceSeries(TEMP_GROUP_ID, lineups)
+      setSeriesList(orderBoardSeries(response.series))
+      setRememberedSeries(startedSeriesByMatch(nextResult.matches, response.series))
+      refreshSeries()
     } catch (error) {
       setSeriesError(
         error instanceof Error && error.message.trim().length > 0
           ? `${t('balanceSeries.plan.startError')} (${error.message})`
           : t('balanceSeries.plan.startError'),
       )
-      return false
     } finally {
       setStartingSeries(false)
     }
   }
+  const canStartSeries =
+    result !== null &&
+    result.matches.length > 0 &&
+    !submitting &&
+    !startingSeries &&
+    Object.keys(startedSeries).length === 0
 
   return (
     <section className="space-y-6">
@@ -323,7 +329,8 @@ export default function MultiBalancePage() {
       )}
 
       <div className="grid gap-4">
-        <div>
+        {/* min-w-0: many players in one tier scroll inside the board instead of widening the page. */}
+        <div className="min-w-0">
           <TierParticipantBoard
             title={t('multiBalance.selection.title')}
             helper={t('multiBalance.selection.helper')}
@@ -370,7 +377,7 @@ export default function MultiBalancePage() {
             {copyFailed && <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">{t('balance.copy.failed')}</p>}
             <button
               type="button"
-              onClick={() => void handleCopy('all', formatMultiBalanceChatText(result, startedCompositions))}
+              onClick={() => void handleCopy('all', formatMultiBalanceChatText(result, copiedCompositions))}
               aria-label={t('multiBalance.copy.allAriaLabel')}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
             >
@@ -402,6 +409,27 @@ export default function MultiBalancePage() {
               </div>
             </div>
           </header>
+
+          {(startingSeries || seriesError || canStartSeries) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-white px-4 py-3 shadow-xs dark:border-indigo-800 dark:bg-slate-900">
+              {startingSeries ? (
+                <p role="status" className="text-sm text-slate-700 dark:text-slate-200">{t('balanceSeries.plan.startingSeries')}</p>
+              ) : seriesError ? (
+                <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{seriesError}</p>
+              ) : (
+                <p className="text-sm text-slate-700 dark:text-slate-200">{t('balanceSeries.plan.notStarted')}</p>
+              )}
+              {canStartSeries && (
+                <button
+                  type="button"
+                  onClick={() => void startSeries(result)}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+                >
+                  {t('balanceSeries.plan.startButton')}
+                </button>
+              )}
+            </div>
+          )}
 
           {result.waitingPlayers.length > 0 && (
             <article className="rounded-lg border border-amber-200 bg-white p-4 shadow-xs dark:border-amber-800 dark:bg-slate-900">
@@ -463,72 +491,52 @@ export default function MultiBalancePage() {
             })}
           </div>
 
-          {ownRunningSeries.length > 0 && (
-            <section className="space-y-3">
-              <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t('balanceSeries.board.myInputTitle')}</h4>
-              <div className="grid gap-3 md:grid-cols-2">
-                {ownRunningSeries.map((series) => {
-                  const nextGame = series.games.find((game) => game.status === 'NEXT')
-                  if (!nextGame) return null
-                  return (
-                    <article key={`inline-series-${series.seriesId}`} className="rounded-lg border border-indigo-200 bg-white p-4 shadow-xs dark:border-indigo-800 dark:bg-slate-900">
-                      <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-                        {t('balanceSeries.board.matchLabel', { number: series.matchNumber ?? series.seriesId })} · {series.homeWins} : {series.awayWins}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                        {series.homePlayers.map((player) => player.nickname ?? '-').join(', ')} vs {series.awayPlayers.map((player) => player.nickname ?? '-').join(', ')}
-                      </p>
-                      <div className="mt-3">
-                        <BalanceSeriesGameEditor
-                          series={series}
-                          game={nextGame}
-                          onSubmitted={() => setSeriesRefreshSignal((previous) => previous + 1)}
-                        />
-                      </div>
-                    </article>
-                  )
-                })}
-              </div>
-            </section>
-          )}
-
-          <section className="space-y-3">
-            <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t('multiBalance.result.metricsTitle')}</h4>
-            <div className="grid gap-3 md:grid-cols-2">
-              {result.matches.map((match, matchIndex) => (
-                <article
-                  key={`balance-metrics-${match.matchNumber}`}
-                  className="rounded-lg border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900"
-                >
-                  <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    {t('multiBalance.result.matchMetrics', { number: matchIndex + 1 })}
-                  </p>
-                  <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">
-                    {t('multiBalance.result.expectedWinRate', { team: matchIndex * 2 + 1 })}:{' '}
-                    <span className="font-semibold text-slate-950 dark:text-slate-100">
-                      {typeof match.expectedHomeWinRate === 'number' ? formatPercent(match.expectedHomeWinRate) : '-'}
-                    </span>
-                  </p>
-                  {showMmr && typeof match.mmrDiff === 'number' && (
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {t('multiBalance.result.mmrDifference')}: {match.mmrDiff}
-                    </p>
-                  )}
-                </article>
-              ))}
-            </div>
-            {seriesError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{seriesError}</p>}
-          </section>
         </section>
       )}
 
-      <div ref={seriesBoardRef} tabIndex={-1} className="outline-hidden">
-        <BalanceSeriesBoard
-          groupId={TEMP_GROUP_ID}
-          refreshSignal={seriesRefreshSignal}
-          onSeriesListChange={handleSeriesListChange}
-        />
-      </div>
+      {/* Kept in one place whether or not a result is shown: the series may have been started on another screen. */}
+      <OwnBalanceSeries
+        groupId={TEMP_GROUP_ID}
+        seriesList={ownRunningSeries}
+        onChanged={refreshSeries}
+        onCancelled={handleSeriesCancelled}
+      />
+
+      {result && (
+        <section className="space-y-3">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t('multiBalance.result.metricsTitle')}</h3>
+          <div className="grid gap-3 md:grid-cols-2">
+            {result.matches.map((match, matchIndex) => (
+              <article
+                key={`balance-metrics-${match.matchNumber}`}
+                className="rounded-lg border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900"
+              >
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  {t('multiBalance.result.matchMetrics', { number: matchIndex + 1 })}
+                </p>
+                <p className="mt-2 text-sm text-slate-700 dark:text-slate-200">
+                  {t('multiBalance.result.expectedWinRate', { team: matchIndex * 2 + 1 })}:{' '}
+                  <span className="font-semibold text-slate-950 dark:text-slate-100">
+                    {typeof match.expectedHomeWinRate === 'number' ? formatPercent(match.expectedHomeWinRate) : '-'}
+                  </span>
+                </p>
+                {showMmr && typeof match.mmrDiff === 'number' && (
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {t('multiBalance.result.mmrDifference')}: {match.mmrDiff}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <BalanceSeriesBoard
+        groupId={TEMP_GROUP_ID}
+        refreshSignal={seriesRefreshSignal}
+        onSeriesListChange={handleSeriesListChange}
+        onSeriesCancelled={handleSeriesCancelled}
+      />
     </section>
   )
 }

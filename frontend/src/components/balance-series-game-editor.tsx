@@ -11,14 +11,16 @@ import type { BalanceSeries, TeamSide, TournamentGame } from '@/types/api'
 type BalanceSeriesGameEditorProps = {
   series: BalanceSeries
   game: TournamentGame
-  onSubmitted?: () => void
+  // The series moved on, by this result or by someone else's: it is to be read again.
+  onChanged: () => void
 }
 
 function sideLabel(series: BalanceSeries, side: TeamSide): string {
   return t('balanceSeries.board.teamLabel', { number: seriesTeamNumber(series, side) })
 }
 
-export function BalanceSeriesGameEditor({ series, game, onSubmitted }: BalanceSeriesGameEditorProps) {
+/** The result form of one game. Give it a key per game: what is filled in belongs to that game only. */
+export function BalanceSeriesGameEditor({ series, game, onChanged }: BalanceSeriesGameEditorProps) {
   const [draft, setDraft] = useState<GameDraft>({ winner: '', races: initialRaceDraft(game) })
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -47,10 +49,11 @@ export function BalanceSeriesGameEditor({ series, game, onSubmitted }: BalanceSe
         winnerTeam: draft.winner,
         participantRaces: buildParticipantRaces(game, draft.races),
       })
-      onSubmitted?.()
+      onChanged()
     } catch (submitError) {
       if (isApiConflictError(submitError)) {
         setError(t('balanceSeries.board.conflict'))
+        onChanged()
       } else if (isApiForbiddenError(submitError)) {
         setError(t('teamTournament.games.forbidden'))
       } else {

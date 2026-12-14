@@ -18,6 +18,7 @@ import com.balancify.backend.domain.MatchParticipant;
 import com.balancify.backend.domain.MatchStatus;
 import com.balancify.backend.domain.Player;
 import com.balancify.backend.repository.GroupRepository;
+import com.balancify.backend.repository.MatchParticipantBatchRepository;
 import com.balancify.backend.repository.MatchParticipantRepository;
 import com.balancify.backend.repository.MatchRepository;
 import com.balancify.backend.repository.PlayerRepository;
@@ -48,6 +49,9 @@ class GroupMatchAdminServiceTest {
     private MatchParticipantRepository matchParticipantRepository;
 
     @Mock
+    private MatchParticipantBatchRepository matchParticipantBatchRepository;
+
+    @Mock
     private NotificationService notificationService;
 
     private GroupMatchAdminService groupMatchAdminService;
@@ -59,6 +63,7 @@ class GroupMatchAdminServiceTest {
             playerRepository,
             matchRepository,
             matchParticipantRepository,
+            matchParticipantBatchRepository,
             notificationService,
             5
         );
@@ -218,7 +223,7 @@ class GroupMatchAdminServiceTest {
         verify(matchRepository, never()).save(any(Match.class));
 
         groupMatchAdminService.createBalanceSeriesGameMatch(
-            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PPP", 80L, 2, "member@example.com", false
+            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PPP", 80L, 2, "member@example.com", false, true
         );
         verify(matchRepository).save(any(Match.class));
     }
@@ -237,19 +242,42 @@ class GroupMatchAdminServiceTest {
 
         // An ordinary series game still needs players for its races.
         assertThatThrownBy(() -> groupMatchAdminService.createBalanceSeriesGameMatch(
-            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PTZ", 80L, 1, "member@example.com", false
+            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PTZ", 80L, 1, "member@example.com", false, true
         )).isInstanceOf(IllegalArgumentException.class);
 
         Match game = groupMatchAdminService.createBalanceSeriesGameMatch(
-            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PTZ", 80L, 1, "member@example.com", true
+            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PTZ", 80L, 1, "member@example.com", true, true
         );
 
         assertThat(game.getRaceComposition()).isEqualTo("PTZ");
         ArgumentCaptor<List<MatchParticipant>> saved = ArgumentCaptor.forClass(List.class);
-        verify(matchParticipantRepository).saveAll(saved.capture());
+        verify(matchParticipantBatchRepository).insertAll(saved.capture());
+        verify(matchParticipantRepository, never()).saveAll(any());
         // Home has only Protoss players; away's Terran player takes Terran.
         assertThat(saved.getValue()).extracting(MatchParticipant::getAssignedRace)
             .containsExactly("P", "T", "Z", "P", "T", "Z");
+    }
+
+    @Test
+    void opensOnlyTheSeriesGameToPlayNowForPredictions() {
+        stubSixPlayers();
+        when(matchRepository.save(any(Match.class))).thenAnswer(invocation -> {
+            Match saved = invocation.getArgument(0);
+            saved.setId(900L + saved.getSeriesGameNumber());
+            return saved;
+        });
+
+        Match first = groupMatchAdminService.createBalanceSeriesGameMatch(
+            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PPP", 80L, 1, "member@example.com", true, true
+        );
+        Match second = groupMatchAdminService.createBalanceSeriesGameMatch(
+            1L, List.of(1L, 2L, 3L), List.of(4L, 5L, 6L), 3, "PPT", 80L, 2, "member@example.com", true, false
+        );
+
+        assertThat(first.getSeriesReadyAt()).isNotNull();
+        assertThat(second.getSeriesReadyAt()).isNull();
+        verify(notificationService).publishPredictionsOpen(1L, 901L, 3);
+        verify(notificationService, never()).publishPredictionsOpen(any(), eq(902L), anyInt());
     }
 
     @Test

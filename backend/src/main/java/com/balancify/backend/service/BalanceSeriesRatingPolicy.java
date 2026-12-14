@@ -17,9 +17,9 @@ import java.util.Set;
  * keep their winner (results, wins and losses) with no rating change. Older series move ratings with
  * every game.
  *
- * Only the latest recorded game of a series can be changed or deleted (BalanceSeriesProgressService),
- * so the deciding game is always the one whose result is entered, changed or taken back last, and
- * the usual roll-back of a game's own change keeps ratings right.
+ * Results are entered in game order and only the latest recorded game of a series can be changed or
+ * deleted (BalanceSeriesProgressService), so the deciding game is always the one whose result is
+ * entered, changed or taken back last, and the usual roll-back of a game's own change keeps ratings right.
  */
 final class BalanceSeriesRatingPolicy {
 

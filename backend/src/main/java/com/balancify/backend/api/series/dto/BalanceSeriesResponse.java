@@ -29,6 +29,9 @@ public record BalanceSeriesResponse(
     List<TournamentGameResponse> games,
     // The nickname of whoever set up the game in play (the last game once the series is over), as
     // the predictions page names them; null when unknown.
-    String createdByNickname
+    String createdByNickname,
+    // The viewer started it and no game has a result yet, so they may cancel it. Admins cancel any
+    // running series whatever this says.
+    boolean canCancelAsStarter
 ) {
 }

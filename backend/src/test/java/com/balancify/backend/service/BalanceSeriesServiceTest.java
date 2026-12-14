@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 
 import com.balancify.backend.api.series.dto.BalanceSeriesLineupRequest;
 import com.balancify.backend.api.series.dto.BalanceSeriesListResponse;
+import com.balancify.backend.api.series.dto.BalanceSeriesResponse;
 import com.balancify.backend.api.tournament.dto.TournamentGameResponse;
 import com.balancify.backend.domain.BalanceSeries;
 import com.balancify.backend.domain.BalanceSeriesStatus;
@@ -29,8 +30,10 @@ import com.balancify.backend.repository.MatchParticipantRepository;
 import com.balancify.backend.repository.MatchRepository;
 import com.balancify.backend.repository.PlayerRepository;
 import com.balancify.backend.service.exception.MatchConflictException;
+import com.balancify.backend.service.exception.MatchEditForbiddenException;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -82,6 +85,9 @@ class BalanceSeriesServiceTest {
     @Mock
     private AccessControlService accessControlService;
 
+    @Mock
+    private NotificationService notificationService;
+
     private BalanceSeriesProgressService progress;
     private BalanceSeriesService service;
     private final Map<Long, Player> players = new HashMap<>();
@@ -100,8 +106,10 @@ class BalanceSeriesServiceTest {
             matchParticipantRepository,
             playerRepository,
             groupRepository,
-            groupMatchAdminService
+            groupMatchAdminService,
+            notificationService
         );
+        when(accessControlService.isAdminEmail(ADMIN)).thenReturn(true);
         service = new BalanceSeriesService(
             groupRepository,
             playerRepository,
@@ -175,7 +183,7 @@ class BalanceSeriesServiceTest {
         doAnswer(invocation -> storedGames.remove(invocation.<Match>getArgument(0)))
             .when(matchRepository).delete(any(Match.class));
         when(matchParticipantRepository.findByMatchIdInWithPlayerAndMatch(anyList())).thenReturn(List.of());
-        when(groupMatchAdminService.createBalanceSeriesGameMatch(eq(7L), anyList(), anyList(), anyInt(), any(), any(), anyInt(), any(), anyBoolean()))
+        when(groupMatchAdminService.createBalanceSeriesGameMatch(eq(7L), anyList(), anyList(), anyInt(), any(), any(), anyInt(), any(), anyBoolean(), anyBoolean()))
             .thenAnswer(invocation -> {
                 Match game = new Match();
                 game.setId(nextMatchId++);
@@ -185,13 +193,16 @@ class BalanceSeriesServiceTest {
                 game.setBalanceSeriesId(invocation.getArgument(5));
                 game.setSeriesGameNumber(invocation.getArgument(6));
                 game.setCreatedByEmail(invocation.getArgument(7));
+                if (invocation.<Boolean>getArgument(9)) {
+                    game.setSeriesReadyAt(OffsetDateTime.now());
+                }
                 storedGames.add(game);
                 return game;
             });
     }
 
     @Test
-    void startsOneSeriesPerMatchWithItsFirstGame() {
+    void startsOneSeriesPerMatchWithItsThreeGamesAndTheFirstOneToPlay() {
         BalanceSeriesListResponse response = service.start(
             7L,
             List.of(lineup(1, "P", "P", "P", "P", "P", "P"), lineup(2, "PT", "PZ", "P", "PTZ", "P", "P")),
@@ -206,8 +217,12 @@ class BalanceSeriesServiceTest {
             .containsExactly("PPP,PPP,PPP", "PPP,PPT,PPZ");
         // Series started now move ratings once, with the game that decides them.
         assertThat(storedSeries).extracting(BalanceSeries::isMmrBySeries).containsOnly(true);
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, false);
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPP", 101L, 1, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, false, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 2, ADMIN, false, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 3, ADMIN, false, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPP", 101L, 1, ADMIN, false, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPT", 101L, 2, ADMIN, false, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(21L, 22L, 23L), List.of(24L, 25L, 26L), 3, "PPZ", 101L, 3, ADMIN, false, false);
         verify(operationAuditLogService).recordBalanceSeriesStarted(ADMIN, "Ops", 7L, 2);
         assertThat(response.series()).hasSize(2);
         assertThat(storedSeries).extracting(BalanceSeries::getMatchNumber).containsExactly(1, 2);
@@ -246,19 +261,19 @@ class BalanceSeriesServiceTest {
         service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
         BalanceSeries series = storedSeries.getFirst();
 
-        assertThat(service.list(7L, false).series().getFirst().createdByNickname()).isEqualTo("Ops");
+        assertThat(service.list(7L, ADMIN, false).series().getFirst().createdByNickname()).isEqualTo("Ops");
 
         // Someone else enters game 1: the series now waits on them for game 2.
         record(game(series, 1), "HOME");
         progress.sync(series.getId(), "member@example.com");
-        assertThat(service.list(7L, false).series().getFirst().createdByNickname()).isEqualTo("YOUR_USERNAME");
+        assertThat(service.list(7L, ADMIN, false).series().getFirst().createdByNickname()).isEqualTo("YOUR_USERNAME");
 
         // Over at 2:0, it keeps naming whoever set up its last game.
         record(game(series, 2), "HOME");
         progress.sync(series.getId(), ADMIN);
         assertThat(series.getStatus()).isEqualTo(BalanceSeriesStatus.COMPLETED);
-        assertThat(service.list(7L, false).series().getFirst().createdByNickname()).isEqualTo("YOUR_USERNAME");
-        assertThat(service.list(7L, false).toString()).doesNotContain("@");
+        assertThat(service.list(7L, ADMIN, false).series().getFirst().createdByNickname()).isEqualTo("YOUR_USERNAME");
+        assertThat(service.list(7L, ADMIN, false).toString()).doesNotContain("@");
     }
 
     @Test
@@ -276,6 +291,70 @@ class BalanceSeriesServiceTest {
         storedGames.remove(game(series, 2));
         progress.sync(series.getId());
         assertThat(game(series, 2).getCreatedByEmail()).isEqualTo(ADMIN);
+    }
+
+    @Test
+    void takesResultsInOrderSoTheDecidingGameIsTheOneThatMovesRatings() {
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
+        BalanceSeries series = storedSeries.getFirst();
+
+        assertThatThrownBy(() -> progress.checkResultChange(game(series, 2), true))
+            .isInstanceOf(MatchConflictException.class)
+            .hasMessageContaining("1판 결과를 먼저");
+        assertThatThrownBy(() -> progress.checkResultChange(game(series, 3), true))
+            .isInstanceOf(MatchConflictException.class);
+        assertThatCode(() -> progress.checkResultChange(game(series, 1), true)).doesNotThrowAnyException();
+
+        playAndSync(series, 1, "HOME");
+        assertThatCode(() -> progress.checkResultChange(game(series, 2), true)).doesNotThrowAnyException();
+        assertThatThrownBy(() -> progress.checkResultChange(game(series, 3), true))
+            .isInstanceOf(MatchConflictException.class)
+            .hasMessageContaining("2판 결과를 먼저");
+        assertThat(service.list(7L, ADMIN, false).series().getFirst().games()).extracting(TournamentGameResponse::status)
+            .containsExactly("PLAYED", "NEXT", "UPCOMING");
+    }
+
+    @Test
+    void opensEachGameOnceWithTheResultOfTheGameBeforeIt() {
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
+        BalanceSeries series = storedSeries.getFirst();
+        Match second = game(series, 2);
+        OffsetDateTime setUpAt = second.getPlayedAt();
+        assertThat(second.getSeriesReadyAt()).isNull();
+
+        record(game(series, 1), "HOME");
+        progress.sync(series.getId(), " Member@example.com ");
+
+        assertThat(second.getSeriesReadyAt()).isNotNull();
+        assertThat(second.getPlayedAt()).isEqualTo(second.getSeriesReadyAt()).isAfterOrEqualTo(setUpAt);
+        assertThat(second.getCreatedByEmail()).isEqualTo("member@example.com");
+        assertThat(game(series, 3).getSeriesReadyAt()).isNull();
+        verify(notificationService).publishPredictionsOpen(7L, second.getId(), 3);
+
+        // Game 1's winner is corrected by someone else: game 2 was open already and stays as it was.
+        OffsetDateTime readyAt = second.getSeriesReadyAt();
+        game(series, 1).setWinningTeam("AWAY");
+        progress.sync(series.getId(), ADMIN);
+        assertThat(second.getSeriesReadyAt()).isEqualTo(readyAt);
+        assertThat(second.getCreatedByEmail()).isEqualTo("member@example.com");
+        verify(notificationService).publishPredictionsOpen(any(), any(), anyInt());
+    }
+
+    @Test
+    void setsUpAgainAGameDeletedWithItsResult() {
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
+        BalanceSeries series = storedSeries.getFirst();
+        playAndSync(series, 1, "HOME");
+        playAndSync(series, 2, "HOME");
+        assertThat(series.getStatus()).isEqualTo(BalanceSeriesStatus.COMPLETED);
+
+        // The 2:0 is undone by deleting game 2: it is to be played again, and game 3 is back behind it.
+        storedGames.remove(game(series, 2));
+        progress.sync(series.getId());
+
+        assertThat(series.getStatus()).isEqualTo(BalanceSeriesStatus.IN_PROGRESS);
+        assertThat(game(series, 2).getSeriesReadyAt()).isNotNull();
+        assertThat(game(series, 3).getSeriesReadyAt()).isNull();
     }
 
     @Test
@@ -354,7 +433,9 @@ class BalanceSeriesServiceTest {
 
         assertThat(series.getTeamSize()).isEqualTo(2);
         assertThat(series.getGameCompositions()).isEqualTo("PP,PT,PZ");
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PP", 100L, 1, ADMIN, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PP", 100L, 1, ADMIN, false, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PT", 100L, 2, ADMIN, false, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L), List.of(13L, 14L), 2, "PZ", 100L, 3, ADMIN, false, false);
     }
 
     @Test
@@ -376,7 +457,9 @@ class BalanceSeriesServiceTest {
         BalanceSeries series = storedSeries.getFirst();
         assertThat(series.getFormat()).isEqualTo(MatchSeriesFormat.RANDOM_THREE);
         assertThat(series.getGameCompositions()).isEqualTo("PPP,PTZ,PPZ");
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 1, ADMIN, true, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PTZ", 100L, 2, ADMIN, true, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPZ", 100L, 3, ADMIN, true, false);
         assertThat(response.series().getFirst().format()).isEqualTo("RANDOM_THREE");
         // Nobody here plays Terran or Zerg, and the planned game 2 is still PTZ.
         assertThat(response.series().getFirst().games().get(1).raceComposition()).isEqualTo("PTZ");
@@ -402,11 +485,13 @@ class BalanceSeriesServiceTest {
         BalanceSeries series = storedSeries.getFirst();
         assertThat(series.getGameCompositions()).isEqualTo("PPT,PPP,PTZ");
         // Neither team can field PPT or PTZ: they are not turned into a game they share.
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPT", 100L, 1, ADMIN, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPT", 100L, 1, ADMIN, true, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 2, ADMIN, true, false);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PTZ", 100L, 3, ADMIN, true, false);
 
         playAndSync(series, 1, "HOME");
         assertThat(game(series, 2).getRaceComposition()).isEqualTo("PPP");
-        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 2, ADMIN, true);
+        verify(groupMatchAdminService).createBalanceSeriesGameMatch(7L, List.of(11L, 12L, 13L), List.of(14L, 15L, 16L), 3, "PPP", 100L, 2, ADMIN, true, false);
         playAndSync(series, 2, "AWAY");
         assertThat(game(series, 3).getRaceComposition()).isEqualTo("PTZ");
         playAndSync(series, 3, "HOME");
@@ -519,6 +604,47 @@ class BalanceSeriesServiceTest {
     }
 
     @Test
+    void letsWhoeverStartedASeriesTakeItBackUntilItHasAResult() {
+        String starter = "starter@example.com";
+        String other = "other@example.com";
+        service.start(
+            7L,
+            List.of(lineup(1, "P", "P", "P", "P", "P", "P"), lineup(2, "P", "P", "P", "P", "P", "P")),
+            " Starter@Example.com ",
+            null,
+            false
+        );
+        BalanceSeries first = storedSeries.getFirst();
+        BalanceSeries second = storedSeries.getLast();
+
+        assertThat(service.list(7L, starter, false).series()).extracting(BalanceSeriesResponse::canCancelAsStarter)
+            .containsExactly(true, true);
+        assertThat(service.list(7L, other, false).series()).extracting(BalanceSeriesResponse::canCancelAsStarter)
+            .containsExactly(false, false);
+        assertThatThrownBy(() -> service.cancel(7L, first.getId(), other, null, false))
+            .isInstanceOf(MatchEditForbiddenException.class);
+        assertThat(first.getStatus()).isEqualTo(BalanceSeriesStatus.IN_PROGRESS);
+
+        Long openGame = game(first, 1).getId();
+        service.cancel(7L, first.getId(), starter, null, false);
+        assertThat(first.getStatus()).isEqualTo(BalanceSeriesStatus.CANCELLED);
+        assertThat(game(first, 1)).isNull();
+        assertThat(game(first, 2)).isNull();
+        // Only game 1 had been announced.
+        verify(notificationService).removePredictionsOpen(openGame);
+        verify(notificationService).removePredictionsOpen(any());
+
+        // Once a game is recorded it is for admins.
+        record(game(second, 1), "HOME");
+        progress.sync(second.getId(), starter);
+        assertThat(service.list(7L, starter, false).series()).extracting(BalanceSeriesResponse::canCancelAsStarter)
+            .containsExactly(false);
+        assertThatThrownBy(() -> service.cancel(7L, second.getId(), starter, null, false))
+            .isInstanceOf(MatchEditForbiddenException.class);
+        assertThatCode(() -> service.cancel(7L, second.getId(), ADMIN, "Ops", false)).doesNotThrowAnyException();
+    }
+
+    @Test
     void keepsEarlierGamesFixedOnceALaterOneHasAResult() {
         service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
         BalanceSeries series = storedSeries.getFirst();
@@ -557,7 +683,7 @@ class BalanceSeriesServiceTest {
             .isInstanceOf(MatchConflictException.class)
             .hasMessageContaining("배정 필요 선수(YOUR_USERNAME_15)");
         assertThat(storedSeries).isEmpty();
-        verify(groupMatchAdminService, never()).createBalanceSeriesGameMatch(any(), any(), any(), anyInt(), any(), any(), anyInt(), any(), anyBoolean());
+        verify(groupMatchAdminService, never()).createBalanceSeriesGameMatch(any(), any(), any(), anyInt(), any(), any(), anyInt(), any(), anyBoolean(), anyBoolean());
     }
 
     private BalanceSeriesLineupRequest lineup(int number, String... races) {

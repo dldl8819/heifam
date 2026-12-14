@@ -6,7 +6,7 @@ import { SeriesGameView, type GameDraft } from '@/components/series-game-view'
 import { useAdminAuth } from '@/lib/admin-auth'
 import { Alert, AlertContent, AlertDescription, AlertIcon } from '@/components/ui/alert'
 import { LoadingIndicator } from '@/components/ui/loading-indicator'
-import { BALANCE_SERIES_POLL_MS, orderBoardSeries, seriesTeamNumber, teamLine } from '@/lib/balance-series'
+import { BALANCE_SERIES_POLL_MS, isOwnSeries, orderBoardSeries, seriesTeamNumber, teamLine } from '@/lib/balance-series'
 import { t } from '@/lib/i18n'
 import { buildParticipantRaces, initialRaceDraft, raceDraftMatchesComposition } from '@/lib/team-tournament'
 import { startVisiblePolling } from '@/lib/visible-polling'
@@ -19,6 +19,7 @@ type BalanceSeriesBoardProps = {
   // Bumped by the page after it starts series, so the board shows them at once.
   refreshSignal: number
   onSeriesListChange?: (series: BalanceSeries[]) => void
+  onSeriesCancelled?: (seriesId: number) => void
 }
 
 const CARD_CLASS = 'rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700 dark:bg-slate-900'
@@ -40,9 +41,13 @@ function describeError(error: unknown, fallback: string): string {
   return error instanceof Error && error.message.trim().length > 0 ? `${fallback} (${error.message})` : fallback
 }
 
-/** The series started from multi-balance results: score, games and a result form for the game in play. */
-export function BalanceSeriesBoard({ groupId, refreshSignal, onSeriesListChange }: BalanceSeriesBoardProps) {
-  // Members run series; cancelling one stays with admins, as the backend enforces.
+/**
+ * The series started from multi-balance results: score, games and a result form for the game in
+ * play. The reader's own running ones are left to OwnBalanceSeries, which the page shows above.
+ */
+export function BalanceSeriesBoard({ groupId, refreshSignal, onSeriesListChange, onSeriesCancelled }: BalanceSeriesBoardProps) {
+  // Members run series. Admins cancel any; whoever started one takes it back until it has a
+  // result (canCancelAsStarter). The backend enforces both.
   const { isAdmin, nickname } = useAdminAuth()
   const [seriesList, setSeriesList] = useState<BalanceSeries[]>([])
   const [loading, setLoading] = useState<boolean>(true)
@@ -179,6 +184,7 @@ export function BalanceSeriesBoard({ groupId, refreshSignal, onSeriesListChange 
       const ordered = orderBoardSeries(response.series)
       setSeriesList(ordered)
       onSeriesListChange?.(ordered)
+      onSeriesCancelled?.(series.seriesId)
     } catch (cancelError) {
       setError(describeError(cancelError, t('balanceSeries.board.cancelError')))
       void load(true)
@@ -200,14 +206,7 @@ export function BalanceSeriesBoard({ groupId, refreshSignal, onSeriesListChange 
 
   const runningSeries = seriesList.filter((series) => series.status === 'IN_PROGRESS')
   const completedSeries = seriesList.filter((series) => series.status !== 'IN_PROGRESS')
-  const normalizedNickname = nickname?.trim().toLowerCase() ?? ''
-  const isOwnSeries = (series: BalanceSeries) =>
-    normalizedNickname.length > 0 &&
-    (series.createdByNickname?.trim().toLowerCase() === normalizedNickname ||
-      [...series.homePlayers, ...series.awayPlayers].some(
-        (player) => player.nickname?.trim().toLowerCase() === normalizedNickname,
-      ))
-  const visibleRunningSeries = runningSeries.filter((series) => !isOwnSeries(series))
+  const visibleRunningSeries = runningSeries.filter((series) => !isOwnSeries(series, nickname))
 
   const renderSeriesCard = (series: BalanceSeries) => {
     const running = series.status === 'IN_PROGRESS'
@@ -249,7 +248,7 @@ export function BalanceSeriesBoard({ groupId, refreshSignal, onSeriesListChange 
               >
                 {copiedSeriesId === series.seriesId ? t('balance.copy.copiedButton') : t('balance.copy.button')}
               </button>
-              {running && isAdmin && (
+              {running && (isAdmin || series.canCancelAsStarter) && (
                 <button
                   type="button"
                   onClick={() => void handleCancel(series)}
@@ -301,6 +300,9 @@ export function BalanceSeriesBoard({ groupId, refreshSignal, onSeriesListChange 
         {copyError && <p className="mt-2 text-xs text-rose-600 dark:text-rose-300">{t('balance.copy.failed')}</p>}
         {!loading && !error && seriesList.length === 0 && (
           <p className="pt-1 text-xs text-slate-500 dark:text-slate-400">{t('balanceSeries.board.empty')}</p>
+        )}
+        {runningSeries.length > 0 && visibleRunningSeries.length === 0 && (
+          <p className="pt-1 text-xs text-slate-500 dark:text-slate-400">{t('balanceSeries.board.onlyOwn')}</p>
         )}
       </article>
 

@@ -7,6 +7,7 @@ import com.balancify.backend.domain.Match;
 import com.balancify.backend.domain.MatchParticipant;
 import com.balancify.backend.domain.Player;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -19,9 +20,10 @@ final class SeriesGameViews {
     }
 
     /**
-     * Every planned game: a game set up as a match shows its recorded races (NEXT or PLAYED), a game
-     * not set up yet shows the planned races (UPCOMING, or SKIPPED once the series is decided).
-     * With anyRaces (a random series) the planned races are handed out whatever the players can play.
+     * Every planned game. One with a result is PLAYED and the first without one is NEXT, with the
+     * races recorded for it; a later one is UPCOMING, set up as a match already or not, with its
+     * planned races, or SKIPPED once the series is decided. With anyRaces (a random series) the
+     * planned races are handed out whatever the players can play.
      */
     static List<TournamentGameResponse> games(
         List<String> plannedCompositions,
@@ -36,19 +38,26 @@ final class SeriesGameViews {
         Map<Integer, Match> gamesByNumber = new HashMap<>();
         games.forEach(game -> gamesByNumber.put(game.getSeriesGameNumber(), game));
 
+        Match next = nextGame(games);
         List<TournamentGameResponse> responses = new ArrayList<>();
         for (int number = 1; number <= plannedCompositions.size(); number++) {
             Match game = gamesByNumber.get(number);
             if (game != null) {
                 Map<Long, MatchParticipant> participants = participantsByGame.getOrDefault(game.getId(), Map.of());
+                List<TournamentGamePlayerResponse> playersForGame = participants.isEmpty()
+                    ? plannedPlayers(homeIds, game.getRaceComposition(), anyRaces, players)
+                    : recordedPlayers(homeIds, participants, players);
+                List<TournamentGamePlayerResponse> awayPlayersForGame = participants.isEmpty()
+                    ? plannedPlayers(awayIds, game.getRaceComposition(), anyRaces, players)
+                    : recordedPlayers(awayIds, participants, players);
                 responses.add(new TournamentGameResponse(
                     number,
                     game.getRaceComposition(),
-                    game.getWinningTeam() == null ? "NEXT" : "PLAYED",
+                    game.getWinningTeam() != null ? "PLAYED" : game == next ? "NEXT" : "UPCOMING",
                     game.getId(),
                     game.getWinningTeam(),
-                    recordedPlayers(homeIds, participants, players),
-                    recordedPlayers(awayIds, participants, players)
+                    playersForGame,
+                    awayPlayersForGame
                 ));
                 continue;
             }
@@ -64,6 +73,14 @@ final class SeriesGameViews {
             ));
         }
         return responses;
+    }
+
+    /** The game to play: the first one set up that has no result; null when none is left. */
+    static Match nextGame(List<Match> games) {
+        return games.stream()
+            .filter(game -> game.getWinningTeam() == null)
+            .min(Comparator.comparingInt(game -> game.getSeriesGameNumber() == null ? 0 : game.getSeriesGameNumber()))
+            .orElse(null);
     }
 
     static TournamentPlayerResponse playerResponse(Player player, boolean showMmr) {

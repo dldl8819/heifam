@@ -1377,6 +1377,9 @@ export type BalanceSeries = {
   games: TournamentGame[]
   // The nickname of whoever the series is waiting on for its next result; null when unknown.
   createdByNickname: string | null
+  // The reader started it and no game has a result yet, so they may cancel it. Admins may cancel
+  // any running series whatever this says.
+  canCancelAsStarter: boolean
 }
 
 export type BalanceSeriesList = {

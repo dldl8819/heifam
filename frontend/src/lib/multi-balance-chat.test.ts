@@ -25,17 +25,17 @@ describe('multi-balance chat text', () => {
     const second = match(2, ['YOUR_USERNAME_4', 'YOUR_USERNAME_5'], ['YOUR_USERNAME_6', 'YOUR_USERNAME_7'])
 
     expect(formatMultiBalanceMatchChatText(second, 1)).toBe(
-      '3팀: YOUR_USERNAME_4, YOUR_USERNAME_5 / 4팀: YOUR_USERNAME_6, YOUR_USERNAME_7 / 3팀 승률 51.23%',
+      '3팀: YOUR_USERNAME_4, YOUR_USERNAME_5 / 4팀: YOUR_USERNAME_6, YOUR_USERNAME_7',
     )
   })
 
-  it('leaves MMR out and shows a dash when the win rate is not sent', () => {
+  it('leaves MMR and win rate out of copied text', () => {
     const line = formatMultiBalanceMatchChatText(
       match(1, ['YOUR_USERNAME_1'], ['YOUR_USERNAME_2'], { expectedHomeWinRate: undefined }),
       0,
     )
 
-    expect(line).toBe('1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2 / 1팀 승률 -')
+    expect(line).toBe('1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2')
     expect(line).not.toContain('1500')
   })
 
@@ -55,7 +55,7 @@ describe('multi-balance chat text', () => {
       ['PPP', 'PPZ', 'PTZ'],
     )
 
-    expect(line).toBe('1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2 / 1팀 승률 51.23% / PPP, PPZ, PTZ')
+    expect(line).toBe('1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2 / PPP, PPZ, PTZ')
   })
 
   it('uses the actual started compositions when formatting the whole result', () => {
@@ -73,6 +73,25 @@ describe('multi-balance chat text', () => {
     )
   })
 
+  it('leaves the races out of a match whose series has not started, as they are drawn then', () => {
+    const planned = match(1, ['YOUR_USERNAME_1'], ['YOUR_USERNAME_2'], {
+      seriesPlan: { format: 'MIXED_THREE', games: [{ gameNumber: 1, raceComposition: 'PPP', homeRaces: null, awayRaces: null }] },
+    })
+    const result: MultiBalanceResponse = {
+      balanceMode: 'MMR_FIRST',
+      totalPlayers: 4,
+      assignedPlayers: 4,
+      waitingPlayers: [],
+      matchCount: 2,
+      matches: [planned, match(2, ['YOUR_USERNAME_3'], ['YOUR_USERNAME_4'])],
+    }
+
+    expect(formatMultiBalanceChatText(result, { 2: ['PPT', 'PPP', 'PTZ'] }).split('\n')).toEqual([
+      '경기1 1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2',
+      '경기2 3팀: YOUR_USERNAME_3 / 4팀: YOUR_USERNAME_4 / PPT, PPP, PTZ',
+    ])
+  })
+
   it('lists every match on its own line and then the players left waiting', () => {
     const result: MultiBalanceResponse = {
       balanceMode: 'MMR_FIRST',
@@ -84,8 +103,8 @@ describe('multi-balance chat text', () => {
     }
 
     expect(formatMultiBalanceChatText(result).split('\n')).toEqual([
-      '경기1 1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2 / 1팀 승률 51.23%',
-      '경기2 3팀: YOUR_USERNAME_3 / 4팀: YOUR_USERNAME_4 / 3팀 승률 51.23%',
+      '경기1 1팀: YOUR_USERNAME_1 / 2팀: YOUR_USERNAME_2',
+      '경기2 3팀: YOUR_USERNAME_3 / 4팀: YOUR_USERNAME_4',
       '대기: YOUR_USERNAME_9',
     ])
   })

@@ -3,15 +3,18 @@ import {
   buildSeriesLineups,
   canChooseSeriesFormat,
   chosenSeriesFormat,
+  isOwnSeries,
   matchBalanceMetrics,
   offRaceAssignments,
   orderBoardSeries,
   previewSeriesGames,
   seriesFormatOptions,
+  seriesStartBlock,
   seriesTeamNumber,
+  startedSeriesByMatch,
   teamLine,
 } from './balance-series'
-import type { BalanceSeries, MultiBalanceMatch } from '@/types/api'
+import type { BalancePlayerOption, BalanceSeries, MultiBalanceMatch, RaceComposition } from '@/types/api'
 
 function match(homeIds: Array<number | undefined>, awayIds: number[]): MultiBalanceMatch {
   return {
@@ -43,6 +46,35 @@ function series(seriesId: number, status: BalanceSeries['status']): BalanceSerie
     awayPlayers: [],
     games: [],
     createdByNickname: null,
+    canCancelAsStarter: false,
+  }
+}
+
+function teamOf(ids: number[]): BalanceSeries['homePlayers'] {
+  return ids.map((id) => ({ playerId: id, nickname: `YOUR_USERNAME_${id}`, race: 'P', mmr: null }))
+}
+
+function playedSeries(
+  seriesId: number,
+  status: BalanceSeries['status'],
+  homeIds: number[],
+  awayIds: number[],
+  compositions: RaceComposition[],
+): BalanceSeries {
+  return {
+    ...series(seriesId, status),
+    matchNumber: 1,
+    homePlayers: teamOf(homeIds),
+    awayPlayers: teamOf(awayIds),
+    games: compositions.map((raceComposition, index) => ({
+      gameNumber: index + 1,
+      raceComposition,
+      status: 'UPCOMING',
+      matchId: null,
+      winnerTeam: null,
+      homePlayers: [],
+      awayPlayers: [],
+    })),
   }
 }
 
@@ -65,6 +97,72 @@ describe('buildSeriesLineups', () => {
   it('refuses a match with a player it cannot name by id', () => {
     expect(buildSeriesLineups([match([1, undefined, 3], [4, 5, 6])])).toBeNull()
     expect(buildSeriesLineups([])).toBeNull()
+  })
+})
+
+describe('seriesStartBlock', () => {
+  const roster = (ids: number[], unassignedId?: number): BalancePlayerOption[] =>
+    ids.map((id) => ({ id, nickname: `YOUR_USERNAME_${id}`, tier: id === unassignedId ? 'UNASSIGNED' : 'A' }) as BalancePlayerOption)
+  const threeVersusThree = match([1, 2, 3], [4, 5, 6])
+  const twoVersusTwo: MultiBalanceMatch = { ...match([7, 8], [9, 10]), matchNumber: 2, matchType: '2v2', teamSize: 2 }
+
+  it('lets 3:3 matches and planned 2:2 matches start', () => {
+    const planned: MultiBalanceMatch = { ...twoVersusTwo, seriesPlan: { format: 'MIXED_THREE', games: [] } }
+    expect(seriesStartBlock([threeVersusThree, planned], roster([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]))).toBeNull()
+  })
+
+  it('says what keeps a result from starting', () => {
+    expect(seriesStartBlock([match([1, undefined, 3], [4, 5, 6])], [])).toEqual({ reason: 'missingPlayers' })
+    expect(seriesStartBlock([threeVersusThree], roster([1, 2, 3, 4, 5, 6], 5))).toEqual({
+      reason: 'unassigned',
+      nicknames: ['YOUR_USERNAME_5'],
+    })
+    expect(seriesStartBlock([threeVersusThree, twoVersusTwo], roster([1, 2, 3]))).toEqual({ reason: 'unplannable', matchNumber: 2 })
+  })
+})
+
+describe('startedSeriesByMatch', () => {
+  const planned = match([1, 2, 3], [4, 5, 6])
+
+  it('finds the series of the same two teams, not an earlier one with the same match number', () => {
+    const earlier = playedSeries(90, 'COMPLETED', [11, 12, 13], [14, 15, 16], ['PPT', 'PPP', 'PPZ'])
+    const mine = playedSeries(100, 'IN_PROGRESS', [3, 1, 2], [4, 5, 6], ['PPP', 'PTZ', 'PPT'])
+    expect(startedSeriesByMatch([planned], [mine, earlier])).toEqual({
+      1: { seriesId: 100, compositions: ['PPP', 'PTZ', 'PPT'] },
+    })
+    expect(startedSeriesByMatch([planned], [earlier])).toEqual({})
+  })
+
+  it('keeps a series it found once it is over, with the races as they were played', () => {
+    const remembered = startedSeriesByMatch(
+      [planned],
+      [playedSeries(100, 'IN_PROGRESS', [1, 2, 3], [4, 5, 6], ['PPP', 'PTZ', 'PPT'])],
+    )
+    const over = playedSeries(100, 'COMPLETED', [1, 2, 3], [4, 5, 6], ['PPP', 'PPZ', 'PPT'])
+    expect(startedSeriesByMatch([planned], [over], remembered)).toEqual({
+      1: { seriesId: 100, compositions: ['PPP', 'PPZ', 'PPT'] },
+    })
+    // Not read yet, or off the board by now: what was known stays.
+    expect(startedSeriesByMatch([planned], [], remembered)).toEqual(remembered)
+  })
+
+  it('does not take an earlier series of the same teams for this result once it is over', () => {
+    const over = playedSeries(90, 'COMPLETED', [1, 2, 3], [4, 5, 6], ['PPP', 'PTZ', 'PPT'])
+    expect(startedSeriesByMatch([planned], [over])).toEqual({})
+  })
+})
+
+describe('isOwnSeries', () => {
+  it('is one the reader plays in or is to enter next, whatever the case of the name', () => {
+    const running = {
+      ...playedSeries(100, 'IN_PROGRESS', [1, 2, 3], [4, 5, 6], ['PPP']),
+      createdByNickname: 'Starter',
+    }
+    expect(isOwnSeries(running, ' starter ')).toBe(true)
+    expect(isOwnSeries(running, 'your_username_6')).toBe(true)
+    expect(isOwnSeries(running, 'YOUR_USERNAME_7')).toBe(false)
+    expect(isOwnSeries({ ...running, createdByNickname: null }, null)).toBe(false)
+    expect(isOwnSeries({ ...running, createdByNickname: null }, '  ')).toBe(false)
   })
 })
 

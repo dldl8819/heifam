@@ -321,7 +321,7 @@ public class MatchResultService {
         );
         List<MatchParticipant> participants = validatedParticipants.all();
         int teamSize = validatedParticipants.teamSize();
-        boolean ratingAffecting = RankedMatchPolicy.affectsRating(teamSize, match.getBalanceSeriesId() != null);
+        boolean ratingAffecting = RankedMatchPolicy.affectsRating(match, teamSize);
         // A multi-balance series started since V88 moves ratings once, with the game that decides
         // it; its other games are recorded with no change (BalanceSeriesRatingPolicy).
         boolean movesRatings = ratingAffecting
@@ -351,9 +351,9 @@ public class MatchResultService {
             double expected = homeSide ? homeExpectedWinRate : awayExpectedWinRate;
             double actual = winnerTeam.equals(normalizeTeam(participant.getTeam())) ? 1.0 : 0.0;
 
-            // An unrated match (2v2), or a series game that does not decide its series, is still
-            // recorded in full, but leaves ratings where they are. Reprocessing one that was rated
-            // before still rolls its old delta back, below.
+            // An unrated match (RankedMatchPolicy), or a series game that does not decide its
+            // series, is still recorded in full, but leaves ratings where they are. Reprocessing
+            // one that was rated before still rolls its old delta back, below.
             int rawMmrDelta = movesRatings
                 ? (int) Math.round(effectiveKFactor * outcomeMultiplier * (actual - expected))
                 : 0;
@@ -373,7 +373,8 @@ public class MatchResultService {
             participant.setMmrDelta(mmrDelta);
 
             player.applyRankedMmr(updatedPlayerMmr);
-            if (ratingAffecting && PlayerTierPolicy.isUnassigned(player.getTier())) {
+            // A first 3v3 result places a player still without a tier by their MMR, rated or not.
+            if (RankedMatchPolicy.hasRatedTeamSize(teamSize) && PlayerTierPolicy.isUnassigned(player.getTier())) {
                 player.setTier(PlayerTierPolicy.resolveTier(updatedPlayerMmr));
             }
             updatedPlayers.put(player.getId(), player);
