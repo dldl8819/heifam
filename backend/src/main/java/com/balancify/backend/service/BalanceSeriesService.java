@@ -348,7 +348,8 @@ public class BalanceSeriesService {
                     participantsByGame,
                     players
                 ),
-                nicknames.get(creatorEmails.get(series.getId())),
+                // Nobody to name when a cancel removed the games between the two reads above.
+                creatorEmails.containsKey(series.getId()) ? nicknames.get(creatorEmails.get(series.getId())) : null,
                 series.getStatus() == BalanceSeriesStatus.IN_PROGRESS
                     && startedWithoutResult(gamesBySeries.getOrDefault(series.getId(), List.of()), viewerEmail)
             ))

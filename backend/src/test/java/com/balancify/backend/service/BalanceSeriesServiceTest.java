@@ -277,6 +277,56 @@ class BalanceSeriesServiceTest {
     }
 
     @Test
+    void listsASeriesWhoseGamesWereRemovedWhileItWasRead() {
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
+        // A cancel committed between the two reads: the series was read as running, its games are gone.
+        storedGames.clear();
+
+        assertThat(service.list(7L, ADMIN, false).series()).singleElement().satisfies(response -> {
+            assertThat(response.status()).isEqualTo("IN_PROGRESS");
+            assertThat(response.createdByNickname()).isNull();
+            assertThat(response.canCancelAsStarter()).isFalse();
+            assertThat(response.homePlayers()).hasSize(3);
+            assertThat(response.games()).extracting(TournamentGameResponse::status)
+                .containsExactly("UPCOMING", "UPCOMING", "UPCOMING");
+        });
+    }
+
+    @Test
+    void listsASeriesWhoseGamesNameNobody() {
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
+
+        for (String email : new String[] {null, "", "  "}) {
+            storedGames.forEach(game -> game.setCreatedByEmail(email));
+
+            assertThat(service.list(7L, ADMIN, false).series()).singleElement().satisfies(response -> {
+                assertThat(response.createdByNickname()).isNull();
+                assertThat(response.canCancelAsStarter()).isFalse();
+                assertThat(response.games()).extracting(TournamentGameResponse::status)
+                    .containsExactly("NEXT", "UPCOMING", "UPCOMING");
+            });
+        }
+    }
+
+    @Test
+    void namesTheOtherSeriesWhenOneNamesNobody() {
+        // Map.of() takes no null key, as any map handed back here might not.
+        when(accessControlService.resolveDisplayNicknames(any())).thenReturn(Map.of(ADMIN, "Ops"));
+        service.start(
+            7L,
+            List.of(lineup(1, "P", "P", "P", "P", "P", "P"), lineup(2, "P", "P", "P", "P", "P", "P")),
+            ADMIN,
+            null,
+            false
+        );
+        storedGames.removeIf(game -> game.getBalanceSeriesId().equals(storedSeries.getFirst().getId()));
+
+        // Newest first.
+        assertThat(service.list(7L, ADMIN, false).series()).extracting(BalanceSeriesResponse::createdByNickname)
+            .containsExactly("Ops", null);
+    }
+
+    @Test
     void namesWhoeverEnteredTheLastResultAsTheNextGamesCreator() {
         service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
         BalanceSeries series = storedSeries.getFirst();
