@@ -180,7 +180,7 @@ class RatingReplayCalculatorTest {
     void replayRatesAResultFromOutsideASeriesOnlyWhenItWasRatedThen() {
         RatingReplayCalculator calculator = new RatingReplayCalculator(36, 800, 300, 900, 0.6, 0.7);
         ReplayFixture fixture = standardFixture();
-        // Match 1 is a single game from before only series were rated, match 2 one entered since.
+        // Match 1 is a single game from before only series were rated, match 2 one entered while they were.
         fixture.match1().setBalanceSeriesId(null);
         fixture.match1().setRatedOutsideSeries(true);
         fixture.match2().setBalanceSeriesId(null);

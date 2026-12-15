@@ -329,6 +329,41 @@ class MatchResultServiceTest {
         assertThat(participants).extracting(participant -> participant.getPlayer().getMmr())
             .containsExactly(1200, 1100, 1000, 1000, 950, 900);
         assertThat(participants).extracting(MatchParticipant::getMmrDelta).containsOnly(0);
+        // Its series decides when it moves ratings, not the mark for games outside one.
+        assertThat(match.isRatedOutsideSeries()).isFalse();
+    }
+
+    @Test
+    void ratesTheFirstResultOfASingleBalanceGameOrAManualEntryAndMarksIt() {
+        for (MatchSource source : MatchSource.values()) {
+            long matchId = source == MatchSource.BALANCED ? 37L : 38L;
+            Match match = new Match();
+            match.setId(matchId);
+            match.setStatus(MatchStatus.CONFIRMED);
+            match.setSource(source);
+            List<MatchParticipant> participants = buildParticipants(match);
+            when(matchRepository.findByIdForUpdate(matchId)).thenReturn(Optional.of(match));
+            when(matchParticipantRepository.findByMatchIdWithPlayerAndMatch(matchId)).thenReturn(participants);
+            lenient().when(matchParticipantRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            lenient().when(playerRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            lenient().when(mmrHistoryRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
+            lenient().when(matchRepository.save(any(Match.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+            MatchResultResponse response = matchResultService.processMatchResult(
+                matchId, new MatchResultRequest("HOME"), "member@example.com", "Member"
+            );
+
+            double homeExpected = 1.0 / (1.0 + Math.pow(10.0, (950.0 - 1100.0) / 800.0));
+            int homeDelta = (int) Math.round(DEFAULT_BASE_K_FACTOR * (1.0 - homeExpected));
+            int awayDelta = (int) Math.round(DEFAULT_BASE_K_FACTOR * (0.0 - (1.0 - homeExpected)));
+            assertThat(homeDelta).isPositive();
+            assertThat(response.participants()).extracting(MatchResultParticipantResponse::mmrDelta)
+                .containsExactly(homeDelta, homeDelta, homeDelta, awayDelta, awayDelta, awayDelta);
+            assertThat(participants).extracting(participant -> participant.getPlayer().getMmr())
+                .containsExactly(1200 + homeDelta, 1100 + homeDelta, 1000 + homeDelta, 1000 + awayDelta, 950 + awayDelta, 900 + awayDelta);
+            // Marked, so a correction or a full recalculation rates it too.
+            assertThat(match.isRatedOutsideSeries()).isTrue();
+        }
     }
 
     private Match recordedMatch(Long id, String teamSignature) {
@@ -1558,9 +1593,15 @@ class MatchResultServiceTest {
             matchResultService.processMatchResult(matchId, new MatchResultRequest("HOME"), "admin@example.com", "Admin", false);
 
             assertThat(match.getWinningTeam()).isEqualTo("HOME");
-            // Their MMR places them, though the game itself moves nobody's.
+            // Their MMR places them. A manual entry moves ratings; a tournament game moves nobody's.
             assertThat(participants.get(3).getPlayer().getTier()).isNotEqualTo("UNASSIGNED");
-            assertThat(participants).extracting(MatchParticipant::getMmrDelta).containsOnly(0);
+            if (matchId == 33L) {
+                assertThat(match.isRatedOutsideSeries()).isTrue();
+                assertThat(participants.getFirst().getMmrDelta()).isPositive();
+            } else {
+                assertThat(match.isRatedOutsideSeries()).isFalse();
+                assertThat(participants).extracting(MatchParticipant::getMmrDelta).containsOnly(0);
+            }
         }
     }
 
@@ -1588,7 +1629,9 @@ class MatchResultServiceTest {
 
             matchResultService.processMatchResult(matchId, new MatchResultRequest("AWAY"), "admin@example.com", "Admin", true);
 
-            // A marked result swaps its change over; one entered since takes back a change it should not have.
+            // A marked result swaps its change over; one entered while only series were rated takes
+            // back a change it should not have, and a correction does not mark it.
+            assertThat(match.isRatedOutsideSeries()).isEqualTo(matchId == 35L);
             int change = participants.getFirst().getMmrDelta();
             if (matchId == 35L) {
                 assertThat(change).isNegative();

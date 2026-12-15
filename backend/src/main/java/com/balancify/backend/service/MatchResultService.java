@@ -321,6 +321,11 @@ public class MatchResultService {
         );
         List<MatchParticipant> participants = validatedParticipants.all();
         int teamSize = validatedParticipants.teamSize();
+        // A game outside any series is rated from its first result on; a correction keeps whatever
+        // its first result settled, so it never rates a result from when such games were not rated.
+        if (!alreadyProcessed && RankedMatchPolicy.ratesOutsideSeries(match)) {
+            match.setRatedOutsideSeries(true);
+        }
         boolean ratingAffecting = RankedMatchPolicy.affectsRating(match, teamSize);
         // A multi-balance series started since V88 moves ratings once, with the game that decides
         // it; its other games are recorded with no change (BalanceSeriesRatingPolicy).
