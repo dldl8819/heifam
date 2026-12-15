@@ -96,8 +96,9 @@ public class Match {
     @Column(name = "series_ready_at")
     private OffsetDateTime seriesReadyAt;
 
-    // A result entered outside a series while such results still moved ratings (V89, before
-    // 2026-12-12): it stays rated. Never set for a result entered since.
+    // A game outside any series whose first result moved ratings (RankedMatchPolicy): set with that
+    // result, and by V89 for those entered before 2026-12-12. Not set for the few entered from then
+    // until 2026-12-15, when such games were not rated.
     @Column(name = "rated_outside_series", nullable = false)
     private boolean ratedOutsideSeries;
 
