@@ -107,7 +107,12 @@ public class BalanceSeriesService {
         this.random = random;
     }
 
-    /** One series per lineup; a player already in a running series cannot start another. */
+    /**
+     * One series per lineup. A player already in a running series cannot start another, except
+     * that a lineup made again takes the place of its maker's own earlier series that share a
+     * player with it and have no result yet. That lineup was made over and is not played; left
+     * running, it kept the new lineup's players out and took the results of the games they played.
+     */
     @Transactional
     public BalanceSeriesListResponse start(
         Long groupId,
@@ -125,12 +130,7 @@ public class BalanceSeriesService {
 
         groupRepository.findByIdForUpdate(groupId)
             .orElseThrow(() -> new NoSuchElementException("Group not found: " + groupId));
-        Set<Long> busy = new HashSet<>(
-            balanceSeriesRepository.findPlayerIdsByGroupIdAndStatus(groupId, BalanceSeriesStatus.IN_PROGRESS)
-        );
-        if (allIds.stream().anyMatch(busy::contains)) {
-            throw new MatchConflictException("진행 중인 시리즈에 들어 있는 선수가 있습니다. 그 시리즈를 끝내거나 취소한 뒤 시작해 주세요.");
-        }
+        List<BalanceSeries> replaced = replaceableSeries(groupId, allIds, actorEmail);
         Map<Long, Player> players = new HashMap<>();
         playerRepository.findByGroup_IdAndIdIn(groupId, new ArrayList<>(allIds)).stream()
             .filter(PlayerRosterPolicy::isOnRoster)
@@ -144,6 +144,8 @@ public class BalanceSeriesService {
             throw new MatchConflictException(UnassignedPlayerPolicy.message(unassigned));
         }
 
+        // Cancelled once nothing else stops the start, so a refused start leaves them running.
+        replaced.forEach(series -> cancelSeries(series, groupId, actorEmail, actorNickname));
         for (int index = 0; index < normalized.size(); index++) {
             Lineup lineup = normalized.get(index);
             // Random games are drawn here, once, and stored with the series: what the players can play does not count.
@@ -170,7 +172,35 @@ public class BalanceSeriesService {
         }
 
         operationAuditLogService.recordBalanceSeriesStarted(actorEmail, actorNickname, groupId, normalized.size());
-        return list(groupId, actorEmail, showMmr);
+        return new BalanceSeriesListResponse(
+            list(groupId, actorEmail, showMmr).series(),
+            replaced.stream().map(BalanceSeries::getId).toList()
+        );
+    }
+
+    /**
+     * The running series that share a player with the new lineups, all of them the actor's own
+     * and without a result; any other one keeps its players and refuses the start. Read under the
+     * group lock, which every start takes first, so no series joins them before the new ones are saved.
+     */
+    private List<BalanceSeries> replaceableSeries(Long groupId, Set<Long> playerIds, String actorEmail) {
+        List<BalanceSeries> replaceable = new ArrayList<>();
+        for (Long seriesId : balanceSeriesRepository.findIdsByGroupIdAndStatusWithAnyPlayer(
+            groupId,
+            BalanceSeriesStatus.IN_PROGRESS,
+            playerIds
+        )) {
+            // Locked as a cancel locks it. A result being entered for it meanwhile holds the series
+            // and waits for the group: the database ends one of the two as a lock conflict (409).
+            BalanceSeries series = balanceSeriesRepository.findByIdForUpdate(seriesId)
+                .orElseThrow(() -> new NoSuchElementException("Series not found: " + seriesId));
+            if (series.getStatus() != BalanceSeriesStatus.IN_PROGRESS
+                || !startedWithoutResult(matchRepository.findByBalanceSeriesIdOrderBySeriesGameNumberAsc(seriesId), actorEmail)) {
+                throw new MatchConflictException("진행 중인 시리즈에 들어 있는 선수가 있습니다. 그 시리즈를 끝내거나 취소한 뒤 시작해 주세요.");
+            }
+            replaceable.add(series);
+        }
+        return replaceable;
     }
 
     /** Running series, and those that finished after starting within the board window. */
@@ -206,11 +236,15 @@ public class BalanceSeriesService {
             && !startedWithoutResult(matchRepository.findByBalanceSeriesIdOrderBySeriesGameNumberAsc(seriesId), actorEmail)) {
             throw new MatchEditForbiddenException("시리즈를 시작한 사람은 첫 결과를 넣기 전까지만 취소할 수 있습니다. 그 뒤에는 운영진에게 부탁해 주세요.");
         }
+        cancelSeries(series, groupId, actorEmail, actorNickname);
+        return list(groupId, actorEmail, showMmr);
+    }
+
+    private void cancelSeries(BalanceSeries series, Long groupId, String actorEmail, String actorNickname) {
         series.setStatus(BalanceSeriesStatus.CANCELLED);
         series.setFinishedAt(OffsetDateTime.now(clock));
         balanceSeriesProgressService.removeUnplayedGames(series);
         operationAuditLogService.recordBalanceSeriesCancelled(actorEmail, actorNickname, series.getId(), groupId);
-        return list(groupId, actorEmail, showMmr);
     }
 
     // Game 1 keeps the email of whoever started the series until it has a result.

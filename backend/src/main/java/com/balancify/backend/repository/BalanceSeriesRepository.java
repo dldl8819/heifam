@@ -4,6 +4,7 @@ import com.balancify.backend.domain.BalanceSeries;
 import com.balancify.backend.domain.BalanceSeriesStatus;
 import jakarta.persistence.LockModeType;
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -31,12 +32,15 @@ public interface BalanceSeriesRepository extends JpaRepository<BalanceSeries, Lo
         """)
     List<BalanceSeries> findRecentForBoard(@Param("groupId") Long groupId, @Param("since") OffsetDateTime since);
 
+    /** Series in this state that any of the given players is in, lowest id first. */
     @Query("""
-        select playerId from BalanceSeries series join series.playerIds playerId
-        where series.groupId = :groupId and series.status = :status
+        select distinct series.id from BalanceSeries series join series.playerIds playerId
+        where series.groupId = :groupId and series.status = :status and playerId in :playerIds
+        order by series.id
         """)
-    List<Long> findPlayerIdsByGroupIdAndStatus(
+    List<Long> findIdsByGroupIdAndStatusWithAnyPlayer(
         @Param("groupId") Long groupId,
-        @Param("status") BalanceSeriesStatus status
+        @Param("status") BalanceSeriesStatus status,
+        @Param("playerIds") Collection<Long> playerIds
     );
 }

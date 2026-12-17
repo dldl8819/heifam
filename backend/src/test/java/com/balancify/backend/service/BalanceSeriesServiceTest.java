@@ -168,11 +168,17 @@ class BalanceSeriesServiceTest {
             .filter(series -> series.getStatus() != BalanceSeriesStatus.CANCELLED)
             .sorted(Comparator.comparing(BalanceSeries::getId).reversed())
             .toList());
-        when(balanceSeriesRepository.findPlayerIdsByGroupIdAndStatus(7L, BalanceSeriesStatus.IN_PROGRESS))
-            .thenAnswer(invocation -> storedSeries.stream()
-                .filter(series -> series.getStatus() == BalanceSeriesStatus.IN_PROGRESS)
-                .flatMap(series -> series.getPlayerIds().stream())
-                .toList());
+        when(balanceSeriesRepository.findIdsByGroupIdAndStatusWithAnyPlayer(eq(7L), any(), any()))
+            .thenAnswer(invocation -> {
+                BalanceSeriesStatus status = invocation.getArgument(1);
+                Collection<Long> playerIds = invocation.getArgument(2);
+                return storedSeries.stream()
+                    .filter(series -> series.getStatus() == status)
+                    .filter(series -> series.getPlayerIds().stream().anyMatch(playerIds::contains))
+                    .map(BalanceSeries::getId)
+                    .sorted()
+                    .toList();
+            });
         when(matchRepository.findByBalanceSeriesIdOrderBySeriesGameNumberAsc(any())).thenAnswer(invocation ->
             gamesWhere(game -> Objects.equals(game.getBalanceSeriesId(), invocation.getArgument(0)))
         );
@@ -593,16 +599,94 @@ class BalanceSeriesServiceTest {
     }
 
     @Test
-    void refusesPlayersAlreadyInARunningSeries() {
-        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), ADMIN, null, false);
-        List<BalanceSeriesLineupRequest> again = List.of(new BalanceSeriesLineupRequest(
-            List.of(11L, 31L, 32L),
-            List.of(33L, 34L, 35L)
-        ));
-        addPlayers(3, "P", "P", "P", "P", "P", "P");
+    void replacesTheStartersOwnSeriesWithoutAResultWhenTheLineupIsMadeAgain() {
+        String starter = "starter@example.com";
+        service.start(
+            7L,
+            List.of(lineup(1, "P", "P", "P", "P", "P", "P"), lineup(2, "P", "P", "P", "P", "P", "P")),
+            " Starter@Example.com ",
+            "Host",
+            false
+        );
+        BalanceSeries madeOver = storedSeries.getFirst();
+        BalanceSeries untouched = storedSeries.getLast();
+        Long announcedGame = game(madeOver, 1).getId();
 
-        assertThatThrownBy(() -> service.start(7L, again, ADMIN, null, false))
+        // Player 11 swapped out of the first match for 31: the lineup is made again with the second match left out.
+        BalanceSeriesListResponse response = service.start(7L, List.of(again(11L)), starter, "Host", false);
+
+        assertThat(madeOver.getStatus()).isEqualTo(BalanceSeriesStatus.CANCELLED);
+        assertThat(madeOver.getFinishedAt()).isNotNull();
+        assertThat(game(madeOver, 1)).isNull();
+        assertThat(game(madeOver, 2)).isNull();
+        verify(notificationService).removePredictionsOpen(announcedGame);
+        verify(operationAuditLogService).recordBalanceSeriesCancelled(starter, "Host", madeOver.getId(), 7L);
+        // A series with none of the new players keeps running.
+        assertThat(untouched.getStatus()).isEqualTo(BalanceSeriesStatus.IN_PROGRESS);
+        assertThat(game(untouched, 1)).isNotNull();
+        BalanceSeries started = storedSeries.get(2);
+        assertThat(started.getPlayerIds()).containsExactly(11L, 31L, 32L, 33L, 34L, 35L);
+        assertThat(game(started, 1)).isNotNull();
+        assertThat(response.replacedSeriesIds()).containsExactly(madeOver.getId());
+        assertThat(response.series()).extracting(BalanceSeriesResponse::seriesId)
+            .containsExactly(started.getId(), untouched.getId());
+        // The list read again and again names nothing replaced.
+        assertThat(service.list(7L, starter, false).replacedSeriesIds()).isEmpty();
+    }
+
+    @Test
+    void refusesPlayersInSomeoneElsesRunningSeriesAndCancelsNothing() {
+        String starter = "starter@example.com";
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), starter, null, false);
+        service.start(7L, List.of(lineup(2, "P", "P", "P", "P", "P", "P")), "other@example.com", null, false);
+        BalanceSeries own = storedSeries.getFirst();
+        BalanceSeries others = storedSeries.getLast();
+        // Admins too: a start replaces only the actor's own series.
+        assertThatThrownBy(() -> service.start(7L, List.of(again(21L)), ADMIN, null, false))
+            .isInstanceOf(MatchConflictException.class)
+            .hasMessageContaining("진행 중인 시리즈");
+
+        // One lineup takes a player from the starter's own series, another from someone else's.
+        addPlayers(4, "P", "P", "P", "P", "P", "P");
+        BalanceSeriesLineupRequest fromOthers = new BalanceSeriesLineupRequest(List.of(21L, 41L, 42L), List.of(43L, 44L, 45L));
+        assertThatThrownBy(() -> service.start(7L, List.of(again(11L), fromOthers), starter, null, false))
             .isInstanceOf(MatchConflictException.class);
+
+        assertThat(own.getStatus()).isEqualTo(BalanceSeriesStatus.IN_PROGRESS);
+        assertThat(others.getStatus()).isEqualTo(BalanceSeriesStatus.IN_PROGRESS);
+        assertThat(game(own, 1)).isNotNull();
+        assertThat(game(others, 1)).isNotNull();
+        assertThat(storedSeries).hasSize(2);
+        verify(operationAuditLogService, never()).recordBalanceSeriesCancelled(any(), any(), any(), any());
+    }
+
+    @Test
+    void refusesPlayersInTheStartersOwnSeriesOnceItHasAResult() {
+        String starter = "starter@example.com";
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), starter, null, false);
+        BalanceSeries series = storedSeries.getFirst();
+        playAndSync(series, 1, "HOME");
+
+        assertThatThrownBy(() -> service.start(7L, List.of(again(11L)), starter, null, false))
+            .isInstanceOf(MatchConflictException.class);
+        assertThat(series.getStatus()).isEqualTo(BalanceSeriesStatus.IN_PROGRESS);
+        assertThat(game(series, 2)).isNotNull();
+    }
+
+    @Test
+    void leavesTheStartersOwnSeriesRunningWhenTheNewLineupCannotStart() {
+        String starter = "starter@example.com";
+        service.start(7L, List.of(lineup(1, "P", "P", "P", "P", "P", "P")), starter, null, false);
+        BalanceSeries series = storedSeries.getFirst();
+        BalanceSeriesLineupRequest madeAgain = again(11L);
+        players.get(35L).setTier("UNASSIGNED");
+
+        assertThatThrownBy(() -> service.start(7L, List.of(madeAgain), starter, null, false))
+            .isInstanceOf(MatchConflictException.class)
+            .hasMessageContaining("배정 필요 선수");
+        assertThat(series.getStatus()).isEqualTo(BalanceSeriesStatus.IN_PROGRESS);
+        assertThat(game(series, 1)).isNotNull();
+        assertThat(storedSeries).hasSize(1);
     }
 
     @Test
@@ -740,6 +824,12 @@ class BalanceSeriesServiceTest {
         List<Long> ids = addPlayers(number, races);
         int teamSize = ids.size() / 2;
         return new BalanceSeriesLineupRequest(ids.subList(0, teamSize), ids.subList(teamSize, ids.size()));
+    }
+
+    // A 3:3 lineup of the given player with five new ones (31 to 35).
+    private BalanceSeriesLineupRequest again(long playerId) {
+        addPlayers(3, "P", "P", "P", "P", "P");
+        return new BalanceSeriesLineupRequest(List.of(playerId, 31L, 32L), List.of(33L, 34L, 35L));
     }
 
     private List<Long> addPlayers(int number, String... races) {
