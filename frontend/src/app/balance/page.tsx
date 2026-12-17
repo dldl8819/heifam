@@ -140,6 +140,8 @@ export default function MultiBalancePage() {
     () => recalled?.startedSeries ?? {},
   )
   const [seriesError, setSeriesError] = useState<string | null>(null)
+  // Said when starting this result cancelled the reader's own earlier series it took players from.
+  const [seriesNotice, setSeriesNotice] = useState<string | null>(null)
   const [seriesRefreshSignal, setSeriesRefreshSignal] = useState<number>(0)
   const [seriesList, setSeriesList] = useState<BalanceSeries[]>([])
   const startedSeries = useMemo(
@@ -165,6 +167,7 @@ export default function MultiBalancePage() {
     setCopyFailed(false)
     setRememberedSeries({})
     setSeriesError(null)
+    setSeriesNotice(null)
   }
   const {
     players,
@@ -208,6 +211,7 @@ export default function MultiBalancePage() {
       Object.fromEntries(Object.entries(startedSeries).filter(([, started]) => started.seriesId !== seriesId)),
     )
     setSeriesError(null)
+    setSeriesNotice(null)
     refreshSeries()
   }
   const ownRunningSeries = seriesList.filter(
@@ -279,7 +283,9 @@ export default function MultiBalancePage() {
   }
 
   // A result starts as series as soon as it is made; what keeps it from starting is said above the
-  // teams, with a button to try again (a tier set meanwhile, an earlier series cancelled).
+  // teams, with a button to try again (a tier set meanwhile, an earlier series cancelled). The
+  // reader's own series without a result that share a player with it are cancelled by the start,
+  // as a lineup made again replaces the one it was made over.
   const startSeries = async (nextResult: MultiBalanceResponse): Promise<void> => {
     if (nextResult.matches.length === 0) {
       return
@@ -292,8 +298,14 @@ export default function MultiBalancePage() {
     }
     setStartingSeries(true)
     setSeriesError(null)
+    setSeriesNotice(null)
     try {
       const response = await apiClient.startBalanceSeries(TEMP_GROUP_ID, lineups)
+      const replacedIds = response.replacedSeriesIds ?? []
+      replacedIds.forEach((seriesId) => cancelledIdsRef.current.add(seriesId))
+      setSeriesNotice(
+        replacedIds.length > 0 ? t('balanceSeries.plan.replacedNotice', { count: replacedIds.length }) : null,
+      )
       setSeriesList(orderBoardSeries(response.series))
       setRememberedSeries(startedSeriesByMatch(nextResult.matches, response.series))
       refreshSeries()
@@ -410,12 +422,14 @@ export default function MultiBalancePage() {
             </div>
           </header>
 
-          {(startingSeries || seriesError || canStartSeries) && (
+          {(startingSeries || seriesError || seriesNotice || canStartSeries) && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-indigo-200 bg-white px-4 py-3 shadow-xs dark:border-indigo-800 dark:bg-slate-900">
               {startingSeries ? (
                 <p role="status" className="text-sm text-slate-700 dark:text-slate-200">{t('balanceSeries.plan.startingSeries')}</p>
               ) : seriesError ? (
                 <p role="alert" className="text-sm text-rose-700 dark:text-rose-300">{seriesError}</p>
+              ) : seriesNotice ? (
+                <p role="status" className="text-sm text-slate-700 dark:text-slate-200">{seriesNotice}</p>
               ) : (
                 <p className="text-sm text-slate-700 dark:text-slate-200">{t('balanceSeries.plan.notStarted')}</p>
               )}

@@ -1384,6 +1384,9 @@ export type BalanceSeries = {
 
 export type BalanceSeriesList = {
   series: BalanceSeries[]
+  // Given by a start only: the reader's own earlier series without a result that shared a player
+  // with the new lineups, cancelled so the new ones could start.
+  replacedSeriesIds?: number[]
 }
 
 export type BalanceSeriesLineup = {
