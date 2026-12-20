@@ -53,6 +53,16 @@ describe('safeNotificationLink', () => {
     expect(safeNotificationLink('https://example.com')).toBe('/')
     expect(safeNotificationLink(null)).toBe('/')
   })
+
+  it('does not follow a path a browser would read as another site', () => {
+    expect(safeNotificationLink('/predictions')).toBe('/predictions')
+    expect(safeNotificationLink('/\\example.com')).toBe('/')
+    expect(safeNotificationLink('/notices\\..\\5')).toBe('/')
+    expect(safeNotificationLink('/\t/example.com')).toBe('/')
+    expect(safeNotificationLink('/\n/example.com')).toBe('/')
+    expect(safeNotificationLink('/notices/5 ')).toBe('/')
+    expect(safeNotificationLink('/\u007f/example.com')).toBe('/')
+  })
 })
 
 describe('relativeTime', () => {
