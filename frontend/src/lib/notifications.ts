@@ -29,9 +29,22 @@ export function newestNotificationId(notifications: NotificationItem[], fallback
   )
 }
 
-/** Only paths inside the site are followed. */
+/**
+ * Only paths inside the site are followed. A browser reads "/\host" as "//host", another site, and
+ * drops tabs and line breaks from a URL, so a link with a backslash, a space or a control character
+ * anywhere is not followed either. The server builds every link from ids ("/notices/5").
+ */
 export function safeNotificationLink(link: string | null): string {
-  return link && link.startsWith('/') && !link.startsWith('//') ? link : '/'
+  if (!link || !link.startsWith('/') || link.startsWith('//')) {
+    return '/'
+  }
+  for (const character of link) {
+    const code = character.codePointAt(0) ?? 0
+    if (character === '\\' || code <= 0x20 || code === 0x7f) {
+      return '/'
+    }
+  }
+  return link
 }
 
 export type RelativeTime = { key: 'justNow' | 'minutesAgo' | 'hoursAgo'; count: number } | { key: 'date'; date: string }
